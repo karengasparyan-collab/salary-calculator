@@ -25,6 +25,7 @@ The full rules are in [`docs/SPEC.md`](docs/SPEC.md). If the spec and `engine.js
 | `tests/server.test.js` | Server tests: Jira paging, query checks, sign-in and cookie, which files are served, shared data (file, Redis). |
 | `tests/e2e.js` | Browser test of the full month flow, including Pull from Jira (820,800 AMD worked example). |
 | `tests/e2e_features.js`, `tests/seed.js` | Browser test of people and permissions, analytics, history, salary history, taxes, the payday reminder and backups, on ten months of made-up data. |
+| `tests/e2e_journal.js` | Browser test of the private **Karen** section: PIN, writing, day/week/month, calendar, search, backups, locking, phone layout. |
 
 ## Put it online with Vercel (one time, about 10 minutes)
 
@@ -32,13 +33,14 @@ The full rules are in [`docs/SPEC.md`](docs/SPEC.md). If the spec and `engine.js
    Framework preset: *Other*. Leave everything else as it is and press *Deploy*.
 2. **Add the shared database.** In the project: *Storage → Create Database → Upstash for Redis* (free plan),
    and connect it to this project. Vercel adds its connection settings for you.
-3. **Add the secrets.** *Settings → Environment Variables*, add these three:
+3. **Add the secrets.** *Settings → Environment Variables*, add these:
 
    | Name | Value |
    |---|---|
    | `APP_PASSWORD` | a long password for the site (share it only with the founders) |
    | `JIRA_EMAIL` | the Atlassian account e-mail that owns the API token |
    | `JIRA_API_TOKEN` | the token from https://id.atlassian.com/manage-profile/security/api-tokens |
+   | `JOURNAL_PIN` | the PIN of Karen's private section (see below). Without it that section stays shut. |
 
 4. **Redeploy.** *Deployments → … → Redeploy*, so the new settings are picked up.
 5. **Open the site.** Type your `APP_PASSWORD` on the sign-in page (you stay signed in for 7 days). Settings → Backup lets you load data you already have.
@@ -138,6 +140,41 @@ The Jira CSV export (*Export → Export CSV (all fields)*) still works as a fall
   opens the browser's print window; choose "Save as PDF".
 - **Payday reminder** (Settings): in the days before payday a banner says what the month about to be paid still
   needs (Jira tasks, hours, saved results).
+
+## Karen: the private section
+
+**Karen** (left menu, under *Private*) is the owner's journal: what you did, day by day, work and personal.
+
+- **Writing:** type what you did and press *Add* (or Ctrl + Enter). The time is filled in for you; pick another day
+  or time if it was earlier. Tags: *Work*, *Personal*, or type your own in "+ tag".
+- **Looking back:** *Day*, *Week* and *Month* views with arrows, a calendar that is darker on days you wrote more
+  (click a day to open it), how many entries this week and month, how many days in a row, tag counts (click one to
+  see only those), and a search over everything.
+- **Backup (only you):** *Download* (a file you can restore), *As text* (easy to read), *Restore* from a file. The
+  server also keeps its own copies of the journal: once a week, before every restore, and on *Back up now*; the last
+  10. The shared backups in Settings never contain the journal.
+
+Who can open it:
+
+- Everyone who is signed in sees *Karen* in the menu, and it asks for the PIN.
+- **Only the owner's login** (the one that signs in with `APP_PASSWORD`) gets past it, and only with the PIN.
+  A co-founder with their own login is refused even with the right PIN, admins included. So give the co-founders
+  their own logins (Settings → People) and keep the owner password to yourself.
+- The PIN is `JOURNAL_PIN` in Vercel. You can change it inside the section (*PIN*). Forgot it? Change `JOURNAL_PIN`
+  in Vercel and redeploy: that PIN works again, and the entries stay.
+
+How it is protected (on the server, not only in the page):
+
+- Without the PIN the server sends no entries at all. After the PIN, a second cookie opens the section for
+  **30 minutes**, renewed while you use it, and forgotten when the browser closes. It is `HttpOnly`,
+  `SameSite=Strict`, sent only to `/api/journal`, and signed with a key made from the PIN and the owner password:
+  changing either one locks every open browser. *Lock* closes it at once and clears the entries from the page.
+- **5 wrong PINs lock the section for an hour**, even with the right PIN. The count is kept in the database, so a
+  restart doesn't reset it. After you open it, the page tells you how many wrong tries there were since last time.
+- Entries are kept under their own database keys: not in the shared data (`/api/db`), not in the shared backups,
+  untouched by "Restore from backup", and never written to the change history. The PIN set inside the section is
+  stored only as a salted scrypt hash. Nothing from the journal is saved in the browser.
+- On your own computer (`npm start`) the journal is `data/journal.json`, readable only by your user.
 
 ## Security
 

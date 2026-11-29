@@ -10,7 +10,13 @@
  * and "Restore from backup" (replaceAll) leaves it alone. The same is true of the two other things kept beside
  * the documents:
  *   change history   addLog(entry) / getLog(limit)            newest first, the last LOG_MAX entries
- *   server backups   addBackup({id, at, reason, docs}, keep) / listBackups() / getBackup(id) */
+ *   server backups   addBackup({id, at, reason, docs}, keep) / listBackups() / getBackup(id)
+ *
+ * Karen's journal (the owner's private section) is kept apart from all of that, under keys of its own:
+ *   PIN + wrong tries  getJournalAuth() / putJournalAuth(a)
+ *   entries            journalAll() → { id: entry } / journalPut(id, entry) / journalDel(id) / journalReplace({ id: entry })
+ *   its own backups    addJournalBackup({id, at, reason, docs}, keep) / listJournalBackups() / getJournalBackup(id)
+ * all() and replaceAll() never see it, so it is not in /api/db, the shared backups, restores or the change history. */
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -53,6 +59,7 @@ function checkAll(docs) {
 // ---------- in memory (tests) ----------
 function MemoryStore(initial) {
   let docs = new Map(Object.entries(initial || {})); let rev = 0; let auth = null; let log = []; let backups = [];
+  let jauth = null, journal = new Map(), jbackups = [];
   return {
     kind: "memory",
     async getAuth() { return auth ? clone(auth) : null; },
@@ -62,6 +69,15 @@ function MemoryStore(initial) {
     async addBackup(b, keep) { backups.unshift(clone(b)); backups.length = Math.min(backups.length, keep); },
     async listBackups() { return backups.map(backupMeta); },
     async getBackup(id) { const b = backups.find((x) => x.id === id); return b ? clone(b) : null; },
+    async getJournalAuth() { return jauth ? clone(jauth) : null; },
+    async putJournalAuth(a) { jauth = clone(a); },
+    async journalAll() { return Object.fromEntries([...journal].map(([k, v]) => [k, clone(v)])); },
+    async journalPut(id, e) { journal.set(id, clone(e)); },
+    async journalDel(id) { journal.delete(id); },
+    async journalReplace(all) { journal = new Map(Object.entries(clone(all))); },
+    async addJournalBackup(b, keep) { jbackups.unshift(clone(b)); jbackups.length = Math.min(jbackups.length, keep); },
+    async listJournalBackups() { return jbackups.map(backupMeta); },
+    async getJournalBackup(id) { const b = jbackups.find((x) => x.id === id); return b ? clone(b) : null; },
     async all() { return { docs: Object.fromEntries([...docs].map(([k, v]) => [k, clone(v)])), rev }; },
     async rev() { return rev; },
     async get(p) { return docs.has(p) ? clone(docs.get(p)) : null; },
@@ -75,9 +91,22 @@ function MemoryStore(initial) {
 function FileStore(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const read = () => { try { const d = JSON.parse(fs.readFileSync(file, "utf8")); return { docs: d.docs || {}, rev: d.rev || 0, auth: d.auth || null, log: Array.isArray(d.log) ? d.log : [] }; } catch (e) { return { docs: {}, rev: 0, auth: null, log: [] }; } };
-  const bdir = path.join(path.dirname(file), "backups");
-  const bfile = (id) => path.join(bdir, id + ".json");
-  const blist = () => { try { return fs.readdirSync(bdir).filter((f) => /^[A-Za-z0-9_-]+\.json$/.test(f)).map((f) => { try { return JSON.parse(fs.readFileSync(path.join(bdir, f), "utf8")); } catch (e) { return null; } }).filter((b) => b && b.id && b.docs).sort((a, b) => (a.at < b.at ? 1 : -1)); } catch (e) { return []; } };
+  /** Backups: one JSON file each in a folder next to the data file. */
+  const folder = (bdir) => {
+    const bfile = (id) => path.join(bdir, id + ".json");
+    const blist = () => { try { return fs.readdirSync(bdir).filter((f) => /^[A-Za-z0-9_-]+\.json$/.test(f)).map((f) => { try { return JSON.parse(fs.readFileSync(path.join(bdir, f), "utf8")); } catch (e) { return null; } }).filter((b) => b && b.id && b.docs).sort((a, b) => (a.at < b.at ? 1 : -1)); } catch (e) { return []; } };
+    return {
+      add(b, keep) { fs.mkdirSync(bdir, { recursive: true }); fs.writeFileSync(bfile(b.id), JSON.stringify(b)); for (const old of blist().slice(keep)) fs.rmSync(bfile(old.id), { force: true }); },
+      list: () => blist().map(backupMeta),
+      get: (id) => (/^[A-Za-z0-9_-]+$/.test(id) && fs.existsSync(bfile(id)) ? JSON.parse(fs.readFileSync(bfile(id), "utf8")) : null),
+    };
+  };
+  const bk = folder(path.join(path.dirname(file), "backups"));
+  // The journal has its own file and backup folder (journal.json next to db.json).
+  const jfile = path.join(path.dirname(file), "journal.json"), jbk = folder(path.join(path.dirname(file), "journal-backups"));
+  const jread = () => { try { const d = JSON.parse(fs.readFileSync(jfile, "utf8")); return { auth: d.auth || null, entries: d.entries || {} }; } catch (e) { return { auth: null, entries: {} }; } };
+  let jstate = jread();
+  const jsave = () => { const tmp = jfile + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(jstate), { mode: 0o600 }); fs.renameSync(tmp, jfile); };
   let state = read();
   let queue = Promise.resolve();
   const save = () => { const tmp = file + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(state)); fs.renameSync(tmp, file); };
@@ -88,9 +117,18 @@ function FileStore(file) {
     putAuth: (a) => serial(() => { state.auth = clone(a); save(); }),
     addLog: (e) => serial(() => { state.log.unshift(clone(e)); state.log.length = Math.min(state.log.length, LOG_MAX); save(); }),
     async getLog(n) { return clone(state.log.slice(0, n)); },
-    addBackup: (b, keep) => serial(() => { fs.mkdirSync(bdir, { recursive: true }); fs.writeFileSync(bfile(b.id), JSON.stringify(b)); for (const old of blist().slice(keep)) fs.rmSync(bfile(old.id), { force: true }); }),
-    async listBackups() { return blist().map(backupMeta); },
-    async getBackup(id) { return /^[A-Za-z0-9_-]+$/.test(id) && fs.existsSync(bfile(id)) ? JSON.parse(fs.readFileSync(bfile(id), "utf8")) : null; },
+    addBackup: (b, keep) => serial(() => bk.add(b, keep)),
+    async listBackups() { return bk.list(); },
+    async getBackup(id) { return bk.get(id); },
+    async getJournalAuth() { return jstate.auth ? clone(jstate.auth) : null; },
+    putJournalAuth: (a) => serial(() => { jstate.auth = clone(a); jsave(); }),
+    async journalAll() { return clone(jstate.entries); },
+    journalPut: (id, e) => serial(() => { jstate.entries[id] = clone(e); jsave(); }),
+    journalDel: (id) => serial(() => { delete jstate.entries[id]; jsave(); }),
+    journalReplace: (all) => serial(() => { jstate.entries = clone(all); jsave(); }),
+    addJournalBackup: (b, keep) => serial(() => jbk.add(b, keep)),
+    async listJournalBackups() { return jbk.list(); },
+    async getJournalBackup(id) { return jbk.get(id); },
     async all() { return { docs: clone(state.docs), rev: state.rev }; },
     async rev() { return state.rev; },
     async get(p) { return state.docs[p] ? clone(state.docs[p]) : null; },
@@ -103,7 +141,9 @@ function FileStore(file) {
 // ---------- Upstash Redis (REST) ----------
 function RedisStore(url, token, prefix, fetchImpl) {
   const base = String(url).replace(/\/+$/, "");
-  const H = (prefix || "glanapay") + ":docs", REV = (prefix || "glanapay") + ":rev", AUTH = (prefix || "glanapay") + ":auth", LOG = (prefix || "glanapay") + ":log", BK = (prefix || "glanapay") + ":backups", BKM = (prefix || "glanapay") + ":backupmeta";
+  const P = (prefix || "glanapay") + ":";
+  const H = P + "docs", REV = P + "rev", AUTH = P + "auth", LOG = P + "log";
+  const J = P + "journal", JAUTH = P + "journalauth"; // Karen's journal: never part of H, so never in all() or backups
   const CHUNK = 350000; // a backup is stored in pieces: Upstash limits the size of one request
   const f = fetchImpl || globalThis.fetch;
   async function call(pathPart, body) {
@@ -116,32 +156,61 @@ function RedisStore(url, token, prefix, fetchImpl) {
   }
   const cmd = async (...args) => { const d = await call("", args); if (d.error) throw { status: 503, code: "unavailable", message: d.error }; return d.result; };
   const tx = async (cmds) => { const d = await call("/multi-exec", cmds); const bad = Array.isArray(d) && d.find((x) => x && x.error); if (bad) throw { status: 503, code: "unavailable", message: bad.error }; return d; };
+  /** Backups in two hashes: the pieces of each (BK) and a short description of each (BKM). */
+  const backups = (BK, BKM) => {
+    const self = {
+      async list() {
+        const flat = (await cmd("HGETALL", BKM)) || []; const out = [];
+        for (let i = 0; i < flat.length; i += 2) { try { out.push(JSON.parse(flat[i + 1])); } catch (e) {} }
+        return out.sort((a, b) => (a.at < b.at ? 1 : -1));
+      },
+      async add(b, keep) {
+        const text = JSON.stringify(b.docs); const parts = Math.max(1, Math.ceil(text.length / CHUNK));
+        for (let i = 0; i < parts; i++) await cmd("HSET", BK, b.id + ":" + i, text.slice(i * CHUNK, (i + 1) * CHUNK));
+        await cmd("HSET", BKM, b.id, JSON.stringify(Object.assign(backupMeta(b), { parts })));
+        for (const old of (await self.list()).slice(keep)) {
+          const del = ["HDEL", BK]; for (let i = 0; i < (old.parts || 1); i++) del.push(old.id + ":" + i);
+          await tx([del, ["HDEL", BKM, old.id]]);
+        }
+      },
+      async get(id) {
+        const raw = await cmd("HGET", BKM, id); if (raw == null) return null;
+        const meta = JSON.parse(raw); let text = "";
+        for (let i = 0; i < (meta.parts || 1); i++) text += (await cmd("HGET", BK, id + ":" + i)) || "";
+        return { id: meta.id, at: meta.at, reason: meta.reason, docs: JSON.parse(text) };
+      },
+    };
+    return self;
+  };
+  const bk = backups(P + "backups", P + "backupmeta"), jbk = backups(P + "journalbackups", P + "journalbackupmeta");
   return {
     kind: "redis",
     async getAuth() { const v = await cmd("GET", AUTH); return v == null ? null : JSON.parse(v); },
     async putAuth(a) { await cmd("SET", AUTH, JSON.stringify(a)); },
     async addLog(e) { await tx([["LPUSH", LOG, JSON.stringify(e)], ["LTRIM", LOG, 0, LOG_MAX - 1]]); },
     async getLog(n) { return ((await cmd("LRANGE", LOG, 0, n - 1)) || []).map((x) => { try { return JSON.parse(x); } catch (e) { return null; } }).filter(Boolean); },
-    async listBackups() {
-      const flat = (await cmd("HGETALL", BKM)) || []; const out = [];
-      for (let i = 0; i < flat.length; i += 2) { try { out.push(JSON.parse(flat[i + 1])); } catch (e) {} }
-      return out.sort((a, b) => (a.at < b.at ? 1 : -1));
+    async listBackups() { return bk.list(); },
+    addBackup: (b, keep) => bk.add(b, keep),
+    getBackup: (id) => bk.get(id),
+    async getJournalAuth() { const v = await cmd("GET", JAUTH); return v == null ? null : JSON.parse(v); },
+    async putJournalAuth(a) { await cmd("SET", JAUTH, JSON.stringify(a)); },
+    async journalAll() {
+      const flat = (await cmd("HGETALL", J)) || []; const out = {};
+      for (let i = 0; i < flat.length; i += 2) { try { out[flat[i]] = JSON.parse(flat[i + 1]); } catch (e) {} }
+      return out;
     },
-    async addBackup(b, keep) {
-      const text = JSON.stringify(b.docs); const parts = Math.max(1, Math.ceil(text.length / CHUNK));
-      for (let i = 0; i < parts; i++) await cmd("HSET", BK, b.id + ":" + i, text.slice(i * CHUNK, (i + 1) * CHUNK));
-      await cmd("HSET", BKM, b.id, JSON.stringify(Object.assign(backupMeta(b), { parts })));
-      for (const old of (await this.listBackups()).slice(keep)) {
-        const del = ["HDEL", BK]; for (let i = 0; i < (old.parts || 1); i++) del.push(old.id + ":" + i);
-        await tx([del, ["HDEL", BKM, old.id]]);
-      }
+    async journalPut(id, e) { await cmd("HSET", J, id, JSON.stringify(e)); },
+    async journalDel(id) { await cmd("HDEL", J, id); },
+    async journalReplace(all) {
+      // In pieces: Upstash limits the size of one request.
+      const groups = [[]]; let size = 0;
+      for (const [k, v] of Object.entries(all)) { const t = JSON.stringify(v); if (size + t.length > CHUNK && groups[groups.length - 1].length) { groups.push([]); size = 0; } groups[groups.length - 1].push(k, t); size += t.length; }
+      await tx(groups[0].length ? [["DEL", J], ["HSET", J, ...groups[0]]] : [["DEL", J]]);
+      for (const g of groups.slice(1)) await cmd("HSET", J, ...g);
     },
-    async getBackup(id) {
-      const raw = await cmd("HGET", BKM, id); if (raw == null) return null;
-      const meta = JSON.parse(raw); let text = "";
-      for (let i = 0; i < (meta.parts || 1); i++) text += (await cmd("HGET", BK, id + ":" + i)) || "";
-      return { id: meta.id, at: meta.at, reason: meta.reason, docs: JSON.parse(text) };
-    },
+    listJournalBackups: () => jbk.list(),
+    addJournalBackup: (b, keep) => jbk.add(b, keep),
+    getJournalBackup: (id) => jbk.get(id),
     async all() {
       const d = await call("/pipeline", [["HGETALL", H], ["GET", REV]]);
       const flat = (d[0] && d[0].result) || [];

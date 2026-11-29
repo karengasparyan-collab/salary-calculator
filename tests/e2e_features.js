@@ -31,7 +31,7 @@ async function step(name, fn) { try { await fn(); pass++; console.log("ok   " + 
   const page = await open({ viewport: { width: 1440, height: 900 } }, "", "pw-123456");
 
   await step("owner: every page, including Analytics and History", async () => {
-    assert.strictEqual(await tabsOf(page), "payroll,tasks,hours,incidents,analytics,team,settings,history");
+    assert.strictEqual(await tabsOf(page), "payroll,tasks,hours,incidents,analytics,team,settings,history,karen");
   });
   await step("analytics: charts, tiles, leaderboard and the yearly summary are drawn from every month", async () => {
     await tab(page, "analytics");
@@ -73,7 +73,7 @@ async function step(name, fn) { try { await fn(); pass++; console.log("ok   " + 
   let sona, books;
   await step("an account without pay pages: only its pages, and no salary reaches the browser", async () => {
     sona = await open({ viewport: { width: 1280, height: 800 } }, "sona", "sona-password");
-    assert.strictEqual(await tabsOf(sona), "hours,incidents,settings");
+    assert.strictEqual(await tabsOf(sona), "hours,incidents,settings,karen");
     assert.deepStrictEqual(await sona.evaluate(() => window.__glana.S.team.map((m) => m.salary == null)), [true, true, true, true, true]);
     assert.ok(!/\d{3},\d{3}/.test(await sona.innerText("#view")));
     await tab(sona, "settings");
@@ -85,7 +85,7 @@ async function step(name, fn) { try { await fn(); pass++; console.log("ok   " + 
   });
   await step("a view-only account sees pay but can change nothing", async () => {
     books = await open({ viewport: { width: 1280, height: 800 } }, "books", "books-password");
-    assert.strictEqual(await tabsOf(books), "payroll,analytics,settings");
+    assert.strictEqual(await tabsOf(books), "payroll,analytics,settings,karen");
     assert.match(await books.innerText("#banners"), /View only/);
     assert.ok(/\d,\d{3},\d{3}/.test(await books.innerText("#view")));
     assert.strictEqual(await books.evaluate(() => fetch("api/db", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ops: [{ op: "update", path: "team/ani", data: { salary: 1 } }] }) }).then((r) => r.status)), 403);

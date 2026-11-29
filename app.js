@@ -32,6 +32,11 @@ const ICON = {
   upload: svgI('<path d="M12 16V5M7.5 9L12 4.5 16.5 9M5 19.5h14"/>'),
   refresh: svgI('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.2h-4.2"/>'),
   spin: svgI('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/>', "spin"),
+  karen: svgI('<path d="M6 4.5h10.5a2 2 0 0 1 2 2v13H8a2 2 0 0 1-2-2z"/><path d="M6 17.5a2 2 0 0 1 2-2h10.5"/><path d="M10 8.5h5M10 11.5h3"/>'),
+  prev: svgI('<path d="M14.5 6.5L9 12l5.5 5.5"/>'),
+  next: svgI('<path d="M9.5 6.5L15 12l-5.5 5.5"/>'),
+  edit: svgI('<path d="M4.5 19.5l1-4L15.8 5.2a2 2 0 0 1 2.9 0l.1.1a2 2 0 0 1 0 2.9L8.5 18.5z"/><path d="M13.5 7.5l3 3"/>'),
+  trash: svgI('<path d="M4.5 7h15M10 4.5h4M6.5 7l.9 11.2a2 2 0 0 0 2 1.8h5.2a2 2 0 0 0 2-1.8L17.5 7"/>'),
 };
 const initials = (n) => String(n || "").trim().split(/\s+/).slice(0, 2).map((w) => [...w][0] || "").join("").toUpperCase() || "?";
 const hueOf = (n) => { let h = 7; for (const ch of String(n || "")) h = (h * 33 + ch.codePointAt(0)) % 9973; return [262, 292, 322, 346, 222, 196][h % 6]; };
@@ -173,7 +178,7 @@ const S = {
 try { const t = localStorage.getItem("glanaPayTab"); if (t) S.tab = t; } catch (e) {}
 
 const ALL_TABS = [
-  ["payroll", "Payroll"], ["tasks", "Jira tasks"], ["hours", "Hours"], ["incidents", "Incidents"], ["analytics", "Analytics"], ["team", "Team"], ["settings", "Settings"], ["history", "History"],
+  ["payroll", "Payroll"], ["tasks", "Jira tasks"], ["hours", "Hours"], ["incidents", "Incidents"], ["analytics", "Analytics"], ["team", "Team"], ["settings", "Settings"], ["history", "History"], ["karen", "Karen"],
 ];
 // ----- who is signed in (only on the Glana server with separate logins; elsewhere everything is allowed) -----
 const isAdmin = () => !S.me || S.me.admin;
@@ -181,6 +186,7 @@ const seesPay = () => !S.me || S.me.seesPay;
 const hasHistory = () => S.mode === "server" && isAdmin() && !!(S.jiraServer && S.jiraServer.auth);
 function canPage(k) {
   if (k === "history") return hasHistory();
+  if (k === "karen") return S.mode === "server"; // the PIN screen is shown to everyone; only the owner's login gets past it
   if (k === "settings") return isAdmin() || !!(S.jiraServer && S.jiraServer.auth); // everyone can change their own password there
   if (k === "analytics" && S.mode === "loading") return true;
   return !S.me || S.me.admin || S.me.pages.includes(k);
@@ -313,9 +319,13 @@ function render() {
   if (S.mode === "loading") { v.innerHTML = `<div class="empty loading"><div class="sk-grid" aria-hidden="true"><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span></div><span class="sk sk-table" aria-hidden="true"></span><p>Loading saved data…</p></div>`; return; }
   // Keep a half-typed password when shared data arrives and the view is redrawn.
   const typed = [...v.querySelectorAll(".pwform input[type=password]")].map((i) => [i.name, i.value]); const focused = document.activeElement && document.activeElement.closest(".pwform") ? document.activeElement.name : null;
-  v.innerHTML = ({ payroll: viewPayroll, tasks: viewTasks, hours: viewHours, incidents: viewIncidents, team: viewTeam, settings: viewSettings, analytics: viewAnalytics, history: viewHistory })[S.tab]();
+  // Fields marked data-keep (the journal's text box and search) keep focus and the caret when the view is redrawn.
+  const ae = document.activeElement, keep = ae && v.contains(ae) && ae.dataset.keep ? [ae.dataset.keep, ae.selectionStart, ae.selectionEnd] : null;
+  document.body.classList.toggle("on-karen", S.tab === "karen");
+  v.innerHTML = ({ payroll: viewPayroll, tasks: viewTasks, hours: viewHours, incidents: viewIncidents, team: viewTeam, settings: viewSettings, analytics: viewAnalytics, history: viewHistory, karen: viewKaren })[S.tab]();
   for (const [n, val] of typed) { const i = v.querySelector(`.pwform [name=${n}]`); if (i) i.value = val; }
   if (focused) { const i = v.querySelector(`.pwform [name=${focused}]`); if (i) i.focus(); }
+  if (keep) { const i = v.querySelector(`[data-keep="${keep[0]}"]`); if (i) { i.focus(); try { i.setSelectionRange(keep[1], keep[2]); } catch (e) {} } }
   window.scrollTo(0, scroll);
   bindDrops();
   if (S.animatePull && S.tab === "tasks") { clearTimeout(S.animT); S.animT = setTimeout(playPullAnim, 180); }
@@ -323,7 +333,7 @@ function render() {
 /** Browser tab title and the sidebar note that says where the data is kept. Display only. */
 function renderChrome() {
   const tabLabel = (ALL_TABS.find(([k]) => k === S.tab) || [])[1];
-  document.title = S.mode === "loading" || !tabLabel ? "Glana Pay" : `${tabLabel} · ${monthName(S.month)} · Glana Pay`;
+  document.title = S.mode === "loading" || !tabLabel ? "Glana Pay" : S.tab === "karen" ? "Karen · Glana Pay" : `${tabLabel} · ${monthName(S.month)} · Glana Pay`;
   const where = {
     live: ["Shared data", "Saved in Claude"],
     server: ["Shared data", "Saved on the Glana server"],
@@ -384,7 +394,7 @@ function renderTabs() {
   const dots = { tasks: st.tasks, hours: st.hours, team: st.team };
   const list = tabs();
   const groups = {}; // a heading above the first visible tab of each group
-  for (const [name, keys] of [["This month", ["payroll", "tasks", "hours", "incidents"]], ["Insights", ["analytics"]], ["Setup", ["team", "settings", "history"]]]) { const first = list.find(([k]) => keys.includes(k)); if (first) groups[first[0]] = name; }
+  for (const [name, keys] of [["This month", ["payroll", "tasks", "hours", "incidents"]], ["Insights", ["analytics"]], ["Setup", ["team", "settings", "history"]], ["Private", ["karen"]]]) { const first = list.find(([k]) => keys.includes(k)); if (first) groups[first[0]] = name; }
   $("#tabs").style.setProperty("--tabn", list.length > 6 ? Math.ceil(list.length / 2) : list.length || 1); // phones: two even rows when there are many
   document.body.classList.toggle("tabs2", list.length > 6);
   $("#tabs").innerHTML = list.map(([k, label]) => `${groups[k] ? `<span class="nav-h" role="presentation">${groups[k]}</span>` : ""}<button role="tab" aria-selected="${S.tab === k}" data-action="tab" data-tab="${k}"><span class="ico">${ICON[k]}</span><span class="lbl">${label}</span>${k in dots ? `<span class="dot ${dots[k] ? "ok" : "todo"}" title="${dots[k] ? "Ready" : "Needs attention"}"></span>` : ""}${k === "incidents" && S.incidents.length ? `<span class="tag">${S.incidents.length}</span>` : ""}</button>`).join("");
@@ -1240,12 +1250,317 @@ function viewHistory() {
   <div class="card pad section">${rows.length ? html + "</ol>" : `<div class="empty">${S.history.entries.length ? "Nothing matches." : "No changes recorded yet."}</div>`}</div>`;
 }
 
+// ---------------- Karen: the owner's private journal (Glana server only; PIN first) ----------------
+// Entries live only in this page's memory while the section is open. Nothing is put in localStorage.
+const pad2 = (n) => String(n).padStart(2, "0");
+const isoOf = (d) => d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+const todayIso = () => isoOf(new Date());
+const dOf = (iso) => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d); };
+const addDays = (iso, n) => { const d = dOf(iso); d.setDate(d.getDate() + n); return isoOf(d); };
+const weekStart = (iso) => addDays(iso, -((dOf(iso).getDay() + 6) % 7)); // Monday
+const nowHM = () => { const d = new Date(); return pad2(d.getHours()) + ":" + pad2(d.getMinutes()); };
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const longDay = (iso) => { const d = dOf(iso); return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHN[d.getMonth()]} ${d.getFullYear()}`; };
+const tagName = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+const K_TAGS = ["work", "personal"];
+S.k = { status: null, loading: false, entries: null, until: 0, view: "day", at: todayIso(), q: "", tag: "", editing: null, draft: { text: "", tags: ["work"], day: "", time: "" }, msg: "", notice: null, backups: null, pinged: 0 };
+
+async function kApi(method, path, body) {
+  let res, data = null;
+  try { res = await fetch("api/journal" + path, { method, credentials: "same-origin", headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }); }
+  catch (e) { throw { message: "Couldn't reach the server. Check the connection and try again." }; }
+  try { data = await res.json(); } catch (e) {}
+  // The server keeps it open 30 minutes after each use. Counted on this computer's clock, which may differ from the server's.
+  if (res.ok && data && data.until) S.k.until = Date.now() + 30 * 60000 - 15000;
+  if (res.status === 401 && data && data.code === "journal_locked") { kForget("Locked after 30 minutes without use. Enter the PIN again."); throw { code: "journal_locked", message: data.message }; }
+  if (res.status === 401) throw { message: "Your sign-in expired. Reload the page and sign in again." };
+  if (!res.ok) throw Object.assign({ message: (data && data.message) || "The server refused the request." }, data || {});
+  return data;
+}
+/** Shut the section on this page: the entries and backups leave memory (an unsaved draft stays, behind the PIN). */
+function kForget(msg) {
+  const k = S.k;
+  k.entries = null; k.backups = null; k.editing = null; k.notice = null; k.until = 0; k.msg = msg || "";
+  if (k.status) k.status.unlocked = false;
+  if (S.tab === "karen") render();
+}
+async function kLoad() {
+  const k = S.k; if (k.loading) return; k.loading = true;
+  try {
+    k.status = await kApi("GET", "/status");
+    if (k.status.unlocked) { const d = await kApi("GET", "/"); k.entries = d.entries; }
+    else { k.entries = null; k.backups = null; }
+  } catch (e) { if (e.code !== "journal_locked") k.status = { error: e.message }; }
+  k.loading = false; if (S.tab === "karen") render();
+}
+async function kLoadBackups() {
+  if (S.k.backupsLoading) return; S.k.backupsLoading = true;
+  try { S.k.backups = (await kApi("GET", "/backups")).backups; } catch (e) { S.k.backups = S.k.backups || []; }
+  S.k.backupsLoading = false; if (S.tab === "karen") scheduleRender();
+}
+// Locks itself when the server's 30 minutes are up; using the section (typing included) keeps it open.
+setInterval(() => { const k = S.k; if (k.entries && k.until && Date.now() > k.until) kForget("Locked after 30 minutes without use. Enter the PIN again."); }, 10000);
+function kTouch() {
+  const k = S.k;
+  if (!k.entries || Date.now() - k.pinged < 60000 || k.until - Date.now() > 20 * 60000) return;
+  k.pinged = Date.now(); kApi("GET", "/backups").then((d) => { k.backups = d.backups; }).catch(() => {});
+}
+
+function kRange() {
+  const k = S.k, at = k.at;
+  if (k.view === "day") return [at, at, longDay(at)];
+  if (k.view === "week") { const a = weekStart(at), b = addDays(a, 6); return [a, b, `${fmtDate(a)} – ${fmtDate(b)} ${b.slice(0, 4)}`]; }
+  const m = at.slice(0, 7); return [m + "-01", m + "-31", monthName(m)];
+}
+function kShift(dir) {
+  const k = S.k;
+  if (k.view === "day") k.at = addDays(k.at, dir);
+  else if (k.view === "week") k.at = addDays(k.at, 7 * dir);
+  else { const m = E.monthAdd(k.at.slice(0, 7), dir); k.at = m + "-01"; }
+}
+/** Days newest first; inside a day, morning to evening. */
+function kGroups(list) {
+  const by = new Map();
+  for (const e of list) { if (!by.has(e.day)) by.set(e.day, []); by.get(e.day).push(e); }
+  const t = (e) => (e.time || "99:99") + e.createdAt;
+  return [...by].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([day, es]) => [day, es.sort((a, b) => (t(a) < t(b) ? -1 : 1))]);
+}
+function kStats(all) {
+  const today = todayIso(), ws = weekStart(today), m = today.slice(0, 7);
+  const days = new Set(all.map((e) => e.day));
+  const week = all.filter((e) => e.day >= ws && e.day <= today);
+  let streak = 0, d = days.has(today) ? today : addDays(today, -1);
+  while (days.has(d)) { streak++; d = addDays(d, -1); }
+  return { week: week.length, weekDays: new Set(week.map((e) => e.day)).size, month: all.filter((e) => e.day.startsWith(m)).length, streak, total: all.length, days: days.size };
+}
+const kTagChips = (tags) => (tags.length ? `<div class="chips">${tags.map((t) => `<span class="chip kx-t-${K_TAGS.includes(t) ? t : "x"}">${esc(tagName(t))}</span>`).join("")}</div>` : "");
+
+function viewKaren() {
+  const k = S.k;
+  if (!k.status && !k.loading) kLoad();
+  if (!k.status || (k.loading && !k.entries)) return `<div class="card kx-lock"><p class="muted">Opening…</p></div>`;
+  if (k.status.error) return `<div class="card kx-lock">${kLockHead()}<p class="kx-msg">${esc(k.status.error)}</p><button class="btn" data-action="k-retry">Try again</button></div>`;
+  if (!k.entries) return kLockView();
+  return kOpenView();
+}
+const kLockHead = () => `<div class="kx-lockic" aria-hidden="true">${ICON.lock}</div><h2>Karen</h2>`;
+function kLockView() {
+  const st = S.k.status;
+  if (st.owner && !st.ready) return `<div class="card kx-lock">${kLockHead()}<p class="muted">This private section isn't turned on yet.</p><p class="small muted">Add <code>JOURNAL_PIN</code> in Vercel (Settings → Environment Variables), then redeploy. That PIN opens the section.</p></div>`;
+  const locked = st.lockedUntil && Date.parse(st.lockedUntil) > Date.now();
+  const msg = locked ? `Too many wrong PINs. Locked until ${new Date(st.lockedUntil).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}.` : S.k.msg;
+  return `<div class="card kx-lock">${kLockHead()}<p class="muted" style="margin:0">Private section. Enter the PIN to open it.</p>
+  <form data-form="k-unlock" class="kx-pin pwform" autocomplete="off">
+    <input type="password" name="pin" inputmode="numeric" autocomplete="off" maxlength="64" aria-label="PIN" placeholder="PIN" ${locked ? "disabled" : ""} required>
+    <button class="btn primary" type="submit" ${locked ? "disabled" : ""}>Unlock</button>
+  </form>
+  <p class="kx-msg" role="alert">${esc(msg || "")}</p>
+  <p class="small muted" style="margin:0">It locks again after 30 minutes without use, or when you close the browser.</p></div>`;
+}
+function kOpenView() {
+  const k = S.k, all = k.entries, today = todayIso();
+  const [a, b, label] = kRange();
+  const q = k.q.trim().toLowerCase();
+  let list = q ? all.filter((e) => (e.text + " " + e.tags.join(" ")).toLowerCase().includes(q)) : all.filter((e) => e.day >= a && e.day <= b);
+  if (k.tag) list = list.filter((e) => e.tags.includes(k.tag));
+  const inPeriod = all.filter((e) => e.day >= a && e.day <= b);
+  const tagCount = {}; for (const e of inPeriod) for (const t of e.tags) tagCount[t] = (tagCount[t] || 0) + 1;
+  const dr = k.draft;
+  const known = [...new Set(K_TAGS.concat(dr.tags, all.flatMap((e) => e.tags)))];
+  const st = kStats(all);
+  const empty = q ? "Nothing matches your search." : k.tag ? `Nothing tagged ${esc(tagName(k.tag))} here.` : k.view === "day" ? (a === today ? "Nothing written today yet. What did you do?" : "Nothing written on this day.") : `Nothing written ${k.view === "week" ? "this week" : "this month"}.`;
+  const groups = kGroups(list);
+  const notice = k.notice ? `<div class="banner"><span class="grow"><b>${k.notice.missed} wrong PIN ${k.notice.missed === 1 ? "try" : "tries"}</b> since you last opened this section${k.notice.missedAt ? ` (the last one ${esc(new Date(k.notice.missedAt).toLocaleString())})` : ""}. If that wasn't you, change the PIN below.</span><button class="btn" data-action="k-notice-ok">OK</button></div>` : "";
+  return `<div class="pagehead"><div class="ph-t"><h2>Karen</h2><p class="sub" style="margin:0">What you did, day by day. Private: only your login with the PIN opens it.</p></div><button class="btn" data-action="k-lock">${ICON.lock}Lock</button></div>
+  ${notice}
+  <div class="kx">
+    <div class="kx-main">
+      <form class="card kx-add" data-form="k-add" autocomplete="off">
+        <textarea name="text" data-k="draft-text" data-keep="k-draft" placeholder="What did you do?" maxlength="5000" aria-label="What did you do?">${esc(dr.text)}</textarea>
+        <div class="kx-addbar">
+          <div class="kx-tags" role="group" aria-label="Tags">${known.map((t) => `<button type="button" class="kx-tg kx-t-${K_TAGS.includes(t) ? t : "x"}" data-action="k-tag" data-tag="${esc(t)}" aria-pressed="${dr.tags.includes(t)}">${esc(tagName(t))}</button>`).join("")}<input type="text" class="kx-newtag" data-k="new-tag" placeholder="+ tag" maxlength="24" aria-label="New tag"></div>
+          <span class="spacer"></span>
+          <span class="kx-whenrow"><label class="kx-when"><span class="sr">Day</span><input type="date" name="day" data-k="draft-day" value="${esc(dr.day || today)}" max="2100-12-31"></label>
+          <label class="kx-when"><span class="sr">Time</span><input type="time" name="time" data-k="draft-time" value="${esc(dr.time)}" title="Empty: the time you add it"></label>
+          <button class="btn primary" type="submit">Add</button></span>
+        </div>
+        <p class="small muted kx-hint">Ctrl + Enter adds it. Leave the time empty to use the current time.</p>
+      </form>
+      <div class="kx-bar">
+        <div class="segc" role="group" aria-label="Show">${[["day", "Day"], ["week", "Week"], ["month", "Month"]].map(([v, l]) => `<button data-action="k-view" data-v="${v}" aria-pressed="${k.view === v && !q}">${l}</button>`).join("")}</div>
+        <div class="kx-nav"><button class="btn ghost" data-action="k-prev" aria-label="Earlier">${ICON.prev}</button><b class="kx-period">${q ? `Search: ${list.length} ${list.length === 1 ? "entry" : "entries"}` : esc(label)}</b><button class="btn ghost" data-action="k-next" aria-label="Later">${ICON.next}</button></div>
+        ${k.at !== today || k.view !== "day" ? `<button class="btn ghost" data-action="k-today">Today</button>` : ""}
+        <span class="spacer"></span>
+        <input type="search" class="kx-q" data-k="q" data-keep="k-q" value="${esc(k.q)}" placeholder="Search everything" aria-label="Search the journal">
+      </div>
+      ${k.tag ? `<div class="kx-filter small">Only <span class="chip kx-t-${K_TAGS.includes(k.tag) ? k.tag : "x"}">${esc(tagName(k.tag))}</span> <button class="btn ghost small" data-action="k-filter" data-tag="">Show all</button></div>` : ""}
+      ${groups.length ? groups.map(([day, es]) => `<section class="card kx-day"><h3 class="kx-dh"><button class="kx-dlink" data-action="k-day" data-day="${esc(day)}">${esc(longDay(day))}</button>${day === today ? `<span class="tag">Today</span>` : ""}<span class="spacer"></span><span class="small muted">${es.length} ${es.length === 1 ? "entry" : "entries"}</span></h3>
+        <ol class="kx-list">${es.map(kEntry).join("")}</ol></section>`).join("") : `<div class="card empty kx-empty">${empty}</div>`}
+    </div>
+    <aside class="kx-side">
+      ${kCalendar(all)}
+      <div class="card pad"><h3 style="margin-top:0">Overall</h3>
+        <div class="kx-stats">
+          <div><b class="num">${st.week}</b><span>this week${st.weekDays ? ` · ${st.weekDays} ${st.weekDays === 1 ? "day" : "days"}` : ""}</span></div>
+          <div><b class="num">${st.month}</b><span>this month</span></div>
+          <div><b class="num">${st.streak}</b><span>${st.streak === 1 ? "day" : "days"} in a row</span></div>
+          <div><b class="num">${st.total}</b><span>in all, on ${st.days} ${st.days === 1 ? "day" : "days"}</span></div>
+        </div>
+        ${Object.keys(tagCount).length ? `<h4 class="kx-h4">Tags · ${esc(q ? "" : label)}</h4><div class="kx-tagsum">${Object.entries(tagCount).sort((x, y) => y[1] - x[1]).map(([t, n]) => `<button class="kx-tg kx-t-${K_TAGS.includes(t) ? t : "x"}" data-action="k-filter" data-tag="${esc(t)}" aria-pressed="${k.tag === t}">${esc(tagName(t))} <b class="num">${n}</b></button>`).join("")}</div>` : ""}
+      </div>
+      ${kBackupCard()}
+      <div class="card pad"><h3 style="margin-top:0">PIN</h3><p class="small muted" style="margin-top:0">${k.status.pinChangedAt ? `Changed ${esc(new Date(k.status.pinChangedAt).toLocaleDateString())}.` : "Still the PIN set on the server (JOURNAL_PIN)."} After a change, other open browsers lock.</p>
+        <form data-form="k-pin" class="kx-pinform pwform" autocomplete="off">
+          <label class="f">Current PIN<input type="password" name="current" inputmode="numeric" autocomplete="off" required maxlength="64"></label>
+          <label class="f">New PIN<input type="password" name="next" inputmode="numeric" autocomplete="off" required minlength="4" maxlength="64"></label>
+          <label class="f">Repeat the new PIN<input type="password" name="again" inputmode="numeric" autocomplete="off" required minlength="4" maxlength="64"></label>
+          <button class="btn" type="submit">Change PIN</button>
+        </form>
+        <p class="small muted" style="margin-bottom:0">Forgot it? Change <code>JOURNAL_PIN</code> in Vercel and redeploy: that PIN works again. The entries stay.</p></div>
+    </aside>
+  </div>`;
+}
+function kEntry(e) {
+  if (S.k.editing === e.id) return `<li class="kx-e editing"><form data-form="k-edit" data-id="${esc(e.id)}" class="kx-editform" autocomplete="off">
+    <textarea name="text" maxlength="5000" aria-label="Entry" data-keep="k-edit">${esc(e.text)}</textarea>
+    <div class="kx-addbar"><label class="f">Tags (comma separated)<input type="text" name="tags" value="${esc(e.tags.join(", "))}" maxlength="220"></label>
+    <label class="f">Day<input type="date" name="day" value="${esc(e.day)}" required></label><label class="f">Time<input type="time" name="time" value="${esc(e.time)}"></label>
+    <span class="spacer"></span><button class="btn primary" type="submit">Save</button><button class="btn ghost" type="button" data-action="k-cancel">Cancel</button></div></form></li>`;
+  return `<li class="kx-e"><time class="num muted">${esc(e.time || "")}</time><div class="kx-body"><div class="kx-text">${esc(e.text)}</div>${kTagChips(e.tags)}</div>
+  <div class="kx-act"><button class="btn ghost small" data-action="k-edit" data-id="${esc(e.id)}" aria-label="Edit">${ICON.edit}</button><button class="btn ghost small danger" data-action="k-del" data-id="${esc(e.id)}" aria-label="Delete">${ICON.trash}</button></div></li>`;
+}
+function kCalendar(all) {
+  const k = S.k, m = k.at.slice(0, 7), first = dOf(m + "-01"), today = todayIso();
+  const n = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate(), lead = (first.getDay() + 6) % 7;
+  const count = {}; for (const e of all) if (e.day.startsWith(m)) count[e.day] = (count[e.day] || 0) + 1;
+  const [a, b] = kRange();
+  let cells = "";
+  for (let i = 0; i < lead; i++) cells += `<span></span>`;
+  for (let d = 1; d <= n; d++) {
+    const iso = m + "-" + pad2(d), c = count[iso] || 0, lv = c >= 5 ? 4 : c >= 3 ? 3 : c >= 2 ? 2 : c ? 1 : 0;
+    cells += `<button data-action="k-day" data-day="${iso}" data-lv="${lv}" class="${iso === today ? "today" : ""}${!k.q && iso >= a && iso <= b ? " sel" : ""}" aria-label="${esc(longDay(iso))}: ${c} ${c === 1 ? "entry" : "entries"}"${c ? ` title="${c} ${c === 1 ? "entry" : "entries"}"` : ""}>${d}</button>`;
+  }
+  return `<div class="card pad kx-calc"><div class="kx-calh"><button class="btn ghost small" data-action="k-cal" data-dir="-1" aria-label="Previous month">${ICON.prev}</button><b>${esc(monthName(m))}</b><button class="btn ghost small" data-action="k-cal" data-dir="1" aria-label="Next month">${ICON.next}</button></div>
+  <div class="kx-cal" role="group" aria-label="Days of ${esc(monthName(m))}">${["M", "T", "W", "T", "F", "S", "S"].map((x) => `<i aria-hidden="true">${x}</i>`).join("")}${cells}</div>
+  <div class="kx-calk small muted"><span>Less</span>${[1, 2, 3, 4].map((x) => `<i data-lv="${x}"></i>`).join("")}<span>More</span></div></div>`;
+}
+function kBackupCard() {
+  const k = S.k;
+  if (!k.backups) kLoadBackups();
+  const why = { weekly: "Weekly", manual: "Made by hand", "before restore": "Before a restore" };
+  const l = (k.backups || []).slice(0, 10);
+  return `<div class="card pad"><h3 style="margin-top:0">Backup</h3><p class="small muted" style="margin-top:0">Only you can see these. The shared backups in Settings never contain the journal.</p>
+  <div class="row"><button class="btn" data-action="k-dl">${ICON.download}Download</button><button class="btn ghost" data-action="k-dl-txt">As text</button><label class="btn ghost">${ICON.upload}Restore<input type="file" accept=".json,application/json" data-file="journal" hidden></label></div>
+  <h4 class="kx-h4">Kept on the server</h4><p class="small muted" style="margin-top:0">Once a week and before every restore; the last 10.</p>
+  ${l.length ? `<ul class="kx-bk">${l.map((x) => `<li><span class="kx-bki"><span class="num small">${esc(new Date(x.at).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }))}</span><span class="small muted">${esc(why[x.reason] || x.reason)} · ${x.count} ${x.count === 1 ? "entry" : "entries"}</span></span><span class="kx-bka"><button class="btn ghost small" data-action="k-bk-dl" data-id="${esc(x.id)}" aria-label="Download this backup">${ICON.download}</button><button class="btn ghost small" data-action="k-bk-restore" data-id="${esc(x.id)}">Restore</button></span></li>`).join("")}</ul>` : `<p class="small muted">${k.backups ? "None yet. The first one is made with the first change of the week." : "Loading…"}</p>`}
+  <button class="btn ghost small" data-action="k-bk-now">Back up now</button></div>`;
+}
+const kFileName = (ext) => `Karen journal ${todayIso()}.${ext}`;
+function kText(entries) {
+  return kGroups(entries).map(([day, es]) => longDay(day) + "\n" + es.map((e) => `  ${e.time ? e.time + "  " : ""}${e.text.replace(/\n/g, "\n  ")}${e.tags.length ? "  [" + e.tags.map(tagName).join(", ") + "]" : ""}`).join("\n")).join("\n\n") + "\n";
+}
+async function kRestore(entries, backupId) {
+  const n = backupId ? null : entries.length;
+  if (!confirm(`Replace the whole journal with ${backupId ? "this backup" : `the ${n} ${n === 1 ? "entry" : "entries"} in the file`}? A copy of the journal as it is now is kept first.`)) return;
+  try { const d = await kApi("POST", "/restore", backupId ? { backupId } : { entries }); kReload(); toast(`Journal restored: ${d.count} ${d.count === 1 ? "entry" : "entries"}`); }
+  catch (e) { toast(e.message); }
+}
+async function kReload() { try { S.k.entries = (await kApi("GET", "/")).entries; S.k.backups = null; } catch (e) {} if (S.tab === "karen") render(); }
+function kReadFile(text) {
+  let d; try { d = JSON.parse(text); } catch (e) { return toast("This file is not a journal backup."); }
+  if (!d || d.app !== "glana-journal" || !Array.isArray(d.entries)) return toast("This file is not a journal backup.");
+  kRestore(d.entries);
+}
+async function kClick(a, el) {
+  const k = S.k;
+  if (a === "k-retry") { k.status = null; render(); }
+  else if (a === "k-lock") { try { await kApi("POST", "/lock"); } catch (e) {} kForget(""); }
+  else if (a === "k-view") { k.view = el.dataset.v; k.q = ""; render(); }
+  else if (a === "k-prev" || a === "k-next") { if (k.q) k.q = ""; kShift(a === "k-prev" ? -1 : 1); render(); }
+  else if (a === "k-today") { k.at = todayIso(); k.view = "day"; k.q = ""; render(); }
+  else if (a === "k-day") { k.at = el.dataset.day; k.view = "day"; k.q = ""; render(); }
+  else if (a === "k-cal") { const m = E.monthAdd(k.at.slice(0, 7), Number(el.dataset.dir)); k.at = m + "-01"; if (k.view === "day") k.view = "month"; render(); }
+  else if (a === "k-tag") { const t = el.dataset.tag, tags = k.draft.tags; k.draft.tags = tags.includes(t) ? tags.filter((x) => x !== t) : tags.concat(t); render(); }
+  else if (a === "k-filter") { k.tag = k.tag === el.dataset.tag ? "" : el.dataset.tag; render(); }
+  else if (a === "k-edit") { k.editing = el.dataset.id; render(); const f = $(".kx-editform textarea"); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } }
+  else if (a === "k-cancel") { k.editing = null; render(); }
+  else if (a === "k-del") {
+    const e = k.entries.find((x) => x.id === el.dataset.id); if (!e || !confirm("Delete this entry?\n\n" + e.text.slice(0, 200))) return;
+    try { await kApi("POST", "/", { op: "delete", id: e.id }); k.entries = k.entries.filter((x) => x.id !== e.id); toast("Entry deleted"); render(); } catch (err) { toast(err.message); }
+  }
+  else if (a === "k-notice-ok") { k.notice = null; render(); }
+  else if (a === "k-dl") download(kFileName("json"), JSON.stringify({ app: "glana-journal", version: 1, exportedAt: new Date().toISOString(), entries: k.entries }, null, 1));
+  else if (a === "k-dl-txt") download(kFileName("txt"), kText(k.entries));
+  else if (a === "k-bk-now") { try { k.backups = (await kApi("POST", "/backups")).backups; toast("Backup made"); render(); } catch (e) { toast(e.message); } }
+  else if (a === "k-bk-dl") { try { const d = await kApi("GET", "/backups/get?id=" + encodeURIComponent(el.dataset.id)); download(`Karen journal backup ${d.exportedAt.slice(0, 10)}.json`, JSON.stringify(d, null, 1)); } catch (e) { toast(e.message); } }
+  else if (a === "k-bk-restore") kRestore(null, el.dataset.id);
+}
+async function kSubmit(form, fd) {
+  const k = S.k;
+  if (form.dataset.form === "k-unlock") {
+    const btn = form.querySelector("button"); if (btn) btn.disabled = true;
+    try {
+      const d = await kApi("POST", "/unlock", { pin: fd.pin || "" });
+      k.msg = ""; k.notice = d.missed ? { missed: d.missed, missedAt: d.missedAt } : null; k.status = null; k.pinged = Date.now();
+      await kLoad();
+    } catch (e) {
+      k.msg = e.message;
+      if (e.code === "pin_locked" && k.status) k.status.lockedUntil = e.lockedUntil;
+      render(); const i = $(".kx-pin input"); if (i && !i.disabled) i.focus();
+    }
+  } else if (form.dataset.form === "k-add") {
+    const text = (fd.text || "").trim();
+    if (!text) { toast("Write what you did."); return; }
+    const today = todayIso(), day = fd.day || today;
+    const entry = { id: rid(), day, time: fd.time || (day === today ? nowHM() : ""), text, tags: k.draft.tags.slice() };
+    try {
+      const d = await kApi("POST", "/", { op: "put", entry });
+      k.entries = [d.entry].concat(k.entries);
+      k.draft = { text: "", tags: k.draft.tags, day: "", time: "" };
+      if (!k.q && (day < kRange()[0] || day > kRange()[1])) { k.at = day; k.view = "day"; }
+      toast("Added"); render(); const t = $(".kx-add textarea"); if (t) t.focus();
+    } catch (e) { toast(e.message); }
+  } else if (form.dataset.form === "k-edit") {
+    const prev = k.entries.find((x) => x.id === form.dataset.id); if (!prev) return;
+    const entry = Object.assign({}, prev, { text: (fd.text || "").trim(), day: fd.day, time: fd.time || "", tags: (fd.tags || "").split(",").map((x) => x.trim()).filter(Boolean) });
+    if (!entry.text) return toast("Write what you did, or delete the entry.");
+    try { const d = await kApi("POST", "/", { op: "put", entry }); k.entries = k.entries.map((x) => (x.id === prev.id ? d.entry : x)); k.editing = null; toast("Saved"); render(); }
+    catch (e) { toast(e.message); }
+  } else if (form.dataset.form === "k-pin") {
+    if (fd.next !== fd.again) return toast("The new PINs don't match.");
+    try { const d = await kApi("POST", "/pin", { current: fd.current, next: fd.next }); k.status.pinChangedAt = d.pinChangedAt; form.reset(); toast("PIN changed. Other open browsers are locked."); render(); }
+    catch (e) { if (e.code === "pin_locked") { kForget(e.message); } else toast(e.message); }
+  }
+}
+function kInput(el) {
+  const k = S.k, w = el.dataset.k;
+  if (w === "draft-text") k.draft.text = el.value;
+  else if (w === "draft-day") k.draft.day = el.value;
+  else if (w === "draft-time") k.draft.time = el.value;
+  else if (w === "q") { k.q = el.value; render(); }
+  else return false;
+  kTouch(); return true;
+}
+function kKey(ev) {
+  const el = ev.target;
+  if (el.dataset.k === "draft-text" && ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); el.form.requestSubmit(); return; }
+  if (el.dataset.k === "new-tag" && ev.key === "Enter") {
+    ev.preventDefault();
+    const t = el.value.trim().toLowerCase().slice(0, 24); if (!t) return;
+    if (!S.k.draft.tags.includes(t)) S.k.draft.tags = S.k.draft.tags.concat(t);
+    render(); const n = $(".kx-newtag"); if (n) n.focus();
+  }
+  if (S.k.editing && ev.key === "Escape" && el.closest(".kx-editform")) { S.k.editing = null; render(); }
+  if (el.closest(".kx-editform") && ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); el.form.requestSubmit(); }
+}
+
 // ---------------- actions ----------------
 document.addEventListener("click", async (ev) => {
   const el = ev.target.closest("[data-action]"); if (!el) return;
   const a = el.dataset.action;
   if (el.tagName === "A") ev.preventDefault();
-  if (a === "tab") { S.tab = el.dataset.tab; try { localStorage.setItem("glanaPayTab", S.tab); } catch (e) {} S.editing = null; S.userEditing = null; if (S.tab === "analytics") S.an.live = null; if (S.tab === "history") S.history = null; if (S.tab === "settings") { S.users = null; S.backups = null; } render(); window.scrollTo(0, 0); }
+  if (a.startsWith("k-")) { kTouch(); return kClick(a, el); }
+  if (a === "tab") { S.tab = el.dataset.tab; try { localStorage.setItem("glanaPayTab", S.tab); } catch (e) {} S.editing = null; S.userEditing = null; if (S.tab === "analytics") S.an.live = null; if (S.tab === "history") S.history = null; if (S.tab === "settings") { S.users = null; S.backups = null; } if (S.tab === "karen") { if (S.k.entries) kLoad(); else S.k.status = null; } render(); window.scrollTo(0, 0); }
   else if (a === "month-prev" || a === "month-next") { S.month = E.monthAdd(S.month, a === "month-prev" ? -1 : 1); S.filter = ""; if (S.db) subscribeMonth(); render(); }
   else if (a === "extra-open") { ev.stopPropagation(); openSlip(el.dataset.id); const f = $("#slip [name=amount]"); if (f) { f.focus(); f.scrollIntoView({ block: "center" }); } }
   else if (a === "extra-clear") { const id = el.dataset.id; if (await write(async () => { await S.db.doc("months/" + S.month).update({ extras: { [id]: { amount: 0, note: "" } } }); }, "Extra removed")) setTimeout(() => openSlip(id), 60); }
@@ -1294,6 +1609,8 @@ document.addEventListener("click", async (ev) => {
   else if (a === "exit-sample") boot();
 });
 $("#slip").addEventListener("click", (e) => { if (e.target === $("#slip")) $("#slip").close(); });
+document.addEventListener("input", (ev) => { if (ev.target.dataset && ev.target.dataset.k) kInput(ev.target); });
+document.addEventListener("keydown", (ev) => { if (S.tab === "karen" && ev.target && ev.target.dataset) kKey(ev); });
 document.addEventListener("change", async (ev) => {
   const el = ev.target;
   if (el.dataset.hours) await setHours(el.dataset.hours, el.dataset.field, el.value.trim());
@@ -1309,6 +1626,7 @@ document.addEventListener("submit", async (ev) => {
   const fd = Object.fromEntries(new FormData(form).entries());
   if (form.dataset.form === "password") return changePassword(form, fd);
   if (form.dataset.form === "user") return saveUser(form, fd);
+  if (/^k-/.test(form.dataset.form || "")) return kSubmit(form, fd);
   if (form.dataset.form === "incident") {
     const doc = { memberId: fd.memberId, date: fd.date, level: fd.level, note: fd.note.trim(), aiSlop: !!fd.aiSlop, createdAt: new Date().toISOString() };
     if (!doc.note) return toast("Describe what happened.");
@@ -1342,7 +1660,7 @@ document.addEventListener("submit", async (ev) => {
 
 function readFile(file, kind) {
   const r = new FileReader();
-  r.onload = () => { if (kind === "jira") previewJira(r.result, file.name); else if (kind === "backup") restoreBackup(r.result); else previewHours(r.result, file.name); };
+  r.onload = () => { if (kind === "jira") previewJira(r.result, file.name); else if (kind === "backup") restoreBackup(r.result); else if (kind === "journal") kReadFile(r.result); else previewHours(r.result, file.name); };
   r.readAsText(file);
 }
 function bindDrops() {
@@ -1427,7 +1745,7 @@ async function download(filename, data) {
     try { await S.downloads.save({ filename, data }); toast("Saved " + filename); return; }
     catch (e) { if (e && e.code === "declined") return; if (e && e.code === "rate_limited") return toast("A save prompt is already open."); }
   }
-  try { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([data], { type: filename.endsWith(".csv") ? "text/csv" : filename.endsWith(".json") ? "application/json" : "text/html" })); a.download = filename; document.body.appendChild(a); a.click(); a.remove(); }
+  try { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([data], { type: filename.endsWith(".csv") ? "text/csv" : filename.endsWith(".json") ? "application/json" : filename.endsWith(".txt") ? "text/plain;charset=utf-8" : "text/html" })); a.download = filename; document.body.appendChild(a); a.click(); a.remove(); }
   catch (e) { toast("Download is not available here."); }
 }
 
