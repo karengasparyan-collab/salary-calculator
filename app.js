@@ -1273,7 +1273,7 @@ async function kApi(method, path, body) {
   // The server keeps it open 30 minutes after each use. Counted on this computer's clock, which may differ from the server's.
   if (res.ok && data && data.until) S.k.until = Date.now() + 30 * 60000 - 15000;
   if (res.status === 401 && data && data.code === "journal_locked") { kForget("Locked after 30 minutes without use. Enter the PIN again."); throw { code: "journal_locked", message: data.message }; }
-  if (res.status === 401) throw { message: "Your sign-in expired. Reload the page and sign in again." };
+  if (res.status === 401 || (res.status === 403 && data && data.code === "not_owner" && S.me && S.me.owner)) { signedInElsewhere(); throw { message: "Signed in as someone else. Reloading…" }; }
   if (!res.ok) throw Object.assign({ message: (data && data.message) || "The server refused the request." }, data || {});
   return data;
 }
@@ -1621,7 +1621,7 @@ document.addEventListener("change", async (ev) => {
 });
 document.addEventListener("submit", async (ev) => {
   const form = ev.target;
-  if (form.id === "logoutForm") return; // a normal form post to /logout: the server clears the cookie
+  if (form.id === "logoutForm") { kForget(""); tellTabs("out:" + Date.now()); return; } // a normal form post to /logout: the server clears the cookie
   ev.preventDefault();
   const fd = Object.fromEntries(new FormData(form).entries());
   if (form.dataset.form === "password") return changePassword(form, fd);
@@ -1957,6 +1957,7 @@ async function boot() {
     S.jiraServer = await findServer();
     const out = $("#logoutForm"); if (out) out.classList.toggle("hide", !(S.jiraServer && S.jiraServer.auth)); // "Log out" only where there is a sign-in
     S.me = (S.jiraServer && S.jiraServer.me) || null; S.users = null; S.backups = null; S.history = null;
+    if (S.me) tellTabs(S.me.id);
     if (S.me) { S.canEdit = !!S.me.edit; const b = out && out.querySelector("button"); if (b) b.title = "Log out (" + S.me.name + ")"; }
     if (S.jiraServer && S.jiraServer.db) {
       // Shared data on the Glana server: everyone with the password sees the same numbers.
@@ -1973,6 +1974,29 @@ async function boot() {
     if (!S.syncBound) { S.syncBound = true; window.addEventListener("focus", () => S.mode === "server" && S.db.sync && S.db.sync().catch(() => {})); }
   }
 }
+// ----- one person per browser: when someone logs out or signs in as someone else in another tab, every other tab
+// forgets what it shows and reloads (so an old tab can't keep showing the journal or salaries of the person before).
+const WHO_KEY = "glanaPay.who";
+function tellTabs(v) { try { localStorage.setItem(WHO_KEY, v); } catch (e) {} }
+async function signedInElsewhere() {
+  if (S.reloading) return; S.reloading = true;
+  kForget(""); const v = $("#view"); if (v) v.innerHTML = `<div class="empty"><p>Signed in as someone else in another tab. Reloading…</p></div>`; $("#banners").innerHTML = "";
+  // The other tab tells us as it sends its log out: wait (up to 5 s) until the server has it, then reload.
+  for (let i = 0; i < 20; i++) {
+    try { const r = await fetch("api/status", { credentials: "same-origin" }); if (r.status === 401) break; const st = await r.json(); if (!st.me || !S.me || st.me.id !== S.me.id) break; } catch (e) {}
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  location.reload();
+}
+window.addEventListener("storage", (e) => { if (e.key === WHO_KEY && S.me && e.newValue !== S.me.id) signedInElsewhere(); });
+/** Ask the server who this browser is signed in as now (on focus, and every 30 seconds while visible). */
+async function checkWho() {
+  if (!S.me || S.reloading || document.visibilityState === "hidden") return;
+  try { const r = await fetch("api/status", { credentials: "same-origin" }); if (r.status === 401) return signedInElsewhere(); const st = await r.json(); if (!st.me || st.me.id !== S.me.id) signedInElsewhere(); } catch (e) {}
+}
+window.addEventListener("focus", checkWho);
+document.addEventListener("visibilitychange", checkWho);
+setInterval(checkWho, 30000);
 render();
 boot();
 let resizeT; window.addEventListener("resize", () => { if (S.tab !== "analytics") return; clearTimeout(resizeT); resizeT = setTimeout(render, 180); });

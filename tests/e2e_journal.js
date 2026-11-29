@@ -173,7 +173,7 @@ const SHOTS = process.env.SHOTS || "";
     await page.setInputFiles('input[data-file="journal"]', file);
     await toastIs(page, /Journal restored: 1 entry/);
     assert.strictEqual(await page.innerText(".kx-e .kx-text"), "From the file");
-    await page.waitForFunction(() => /Before a restore/.test(document.querySelector(".kx-bk").textContent));
+    await page.waitForFunction(() => /Before a restore/.test((document.querySelector(".kx-bk") || {}).textContent || ""));
     page.once("dialog", (d) => d.accept());
     await page.click('.kx-bk li:has-text("Before a restore") [data-action="k-bk-restore"]');
     await toastIs(page, /Journal restored: \d\d+ entries/);
@@ -216,6 +216,30 @@ const SHOTS = process.env.SHOTS || "";
     await tab(aram, "history"); await aram.waitForSelector("ol.hist");
     assert.ok(!/journal|accountant|Karen/i.test(await aram.innerText("#view")));
     await aram.context().close();
+  });
+  await step("same browser, two tabs: logging out in one and in as someone else wipes the open journal in the other", async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const A = await ctx.newPage(); A.on("pageerror", (e) => errs.push("pageerror: " + e.message)); await A.clock.setFixedTime(NOW);
+    await A.goto(base + "/login"); await A.fill("#password", "pw-123456"); await A.click("#signIn"); await A.waitForURL(base + "/");
+    await A.waitForFunction(() => window.__glana && window.__glana.S.mode === "server");
+    await tab(A, "karen"); await A.waitForSelector(".kx-pin input"); await A.fill(".kx-pin input", "2468"); await A.press(".kx-pin input", "Enter"); await A.waitForSelector(".kx-add");
+    await A.click('[data-action="k-view"][data-v="month"]');
+    assert.ok((await A.content()).includes("accountant"));
+    const B = await ctx.newPage(); await B.clock.setFixedTime(NOW); await B.goto(base + "/"); await B.waitForFunction(() => window.__glana && window.__glana.S.mode === "server");
+    await B.click("#logoutForm button"); await B.waitForURL(base + "/login");
+    await A.waitForURL(base + "/login"); // the other tab followed at once
+    assert.ok(!(await A.content()).includes("accountant"));
+    await B.fill("#username", "aram"); await B.fill("#password", "aram-password"); await B.click("#signIn"); await B.waitForURL(base + "/");
+    await B.waitForFunction(() => window.__glana && window.__glana.S.mode === "server");
+    await tab(B, "karen"); await B.waitForSelector(".kx-pin input");
+    assert.ok(!(await B.content()).includes("accountant"));
+    // and with the page left open without any "storage" message (another browser profile, a missed event): the server
+    // check on focus catches it
+    const C = await ctx.newPage(); await C.goto(base + "/"); await C.waitForFunction(() => window.__glana && window.__glana.S.me && window.__glana.S.me.login === "aram");
+    await C.evaluate(() => { window.__glana.S.me = Object.assign({}, window.__glana.S.me, { id: "owner", owner: true }); }); // pretend this tab still thinks it is the owner
+    await C.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await C.waitForFunction(() => window.__glana && window.__glana.S.me && window.__glana.S.me.id !== "owner"); // reloaded as who it really is
+    await ctx.close();
   });
   await step("phone, dark: fits the screen (no sideways scroll), the PIN screen too", async () => {
     const ph = await open({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: "dark" }, "", "pw-123456");
