@@ -409,16 +409,19 @@ function pinOk(given, cfg, rec) {
   return rec ? hashOk(given, rec) : crypto.timingSafeEqual(sha(given), sha(cfg.journalPin));
 }
 const journalKey = (cfg, auth, rec) => sha(["glana-journal", cfg.sessionSecret, cfg.journalPin, rec ? rec.hash : "", sessionKey(cfg, ownerRecord(auth, cfg)).toString("hex")].join("\n"));
-function journalOpen(token, key, now) {
+// The journal cookie is also tied to this browser's sign-in cookie: after a log out, or a sign-in as someone else
+// (or as the owner again), it no longer opens anything, even within its 30 minutes.
+const journalSig = (key, exp, session) => sign(key, "j1." + exp + "\n" + (session || ""));
+function journalOpen(token, key, now, session) {
   const m = /^j1\.(\d{1,16})\.([A-Za-z0-9_-]{43})$/.exec(token || "");
-  return !!m && Number(m[1]) > now && sameSig(m[2], sign(key, "j1." + m[1]));
+  return !!m && Number(m[1]) > now && sameSig(m[2], journalSig(key, m[1], session));
 }
-function journalCookie(req, cfg, key, now) {
+function journalCookie(req, cfg, key, now, session) {
   const https = cfg.hosted || !!(req.socket && req.socket.encrypted) || String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https";
   const tail = `; Path=/api/journal; HttpOnly; SameSite=Strict${https ? "; Secure" : ""}`;
   if (!key) return J_COOKIE + "=" + tail + "; Max-Age=0";
   const exp = now + J_MS;
-  return `${J_COOKIE}=j1.${exp}.${sign(key, "j1." + exp)}${tail}`; // no Max-Age: the browser forgets it when it closes
+  return `${J_COOKIE}=j1.${exp}.${journalSig(key, exp, session)}${tail}`; // no Max-Age: the browser forgets it when it closes
 }
 function checkNewPin(next, current) {
   if (typeof next !== "string") return "Send the new PIN.";
@@ -579,7 +582,8 @@ function createHandler(cfg, opts) {
     const ja = (await store.getJournalAuth()) || {};
     const rec = pinRecord(ja, cfg);
     let key = journalKey(cfg, auth, rec);
-    const open = journalOpen(readCookie(req, J_COOKIE), key, now);
+    let session = readCookie(req, COOKIE);
+    const open = journalOpen(readCookie(req, J_COOKIE), key, now, session);
     const lockedUntil = Number(ja.lockedUntil) > now ? Number(ja.lockedUntil) : null;
     const triesLeft = PIN_TRIES - (ja.fails || []).filter((t) => now - t < PIN_LOCK_MS).length;
     const iso = (t) => new Date(t).toISOString();
@@ -596,18 +600,18 @@ function createHandler(cfg, opts) {
     const json = async (limit) => { const o = JSON.parse(await readBody(req, limit)); if (!o || typeof o !== "object") throw new SyntaxError("not an object"); return o; };
     try {
       if (sub === "/status" && req.method === "GET") return send(res, 200, { owner: true, ready: true, unlocked: open, lockedUntil: lockedUntil ? iso(lockedUntil) : null, triesLeft, pinChangedAt: rec ? rec.changedAt : null });
-      if (sub === "/lock" && req.method === "POST") return send(res, 200, { ok: true }, { "Set-Cookie": journalCookie(req, cfg, null, now) });
+      if (sub === "/lock" && req.method === "POST") return send(res, 200, { ok: true }, { "Set-Cookie": journalCookie(req, cfg, null, now, session) });
       if (sub === "/unlock" && req.method === "POST") {
         if (lockedUntil) return send(res, 429, { code: "pin_locked", message: "Too many wrong PINs. The section is locked for an hour.", lockedUntil: iso(lockedUntil) });
         let o; try { o = await json(1024); } catch (e) { return send(res, 400, { code: "bad_request", message: "Send the PIN." }); }
         if (!pinOk(o.pin, cfg, rec)) return await wrongPin();
         const missed = Number(ja.missed) || 0, missedAt = ja.missedAt || null;
         if (missed || (ja.fails || []).length || ja.lockedUntil) await store.putJournalAuth(Object.assign({}, ja, { fails: [], missed: 0, missedAt: null, lockedUntil: null }));
-        return send(res, 200, { ok: true, until: iso(now + J_MS), missed, missedAt }, { "Set-Cookie": journalCookie(req, cfg, key, now) });
+        return send(res, 200, { ok: true, until: iso(now + J_MS), missed, missedAt }, { "Set-Cookie": journalCookie(req, cfg, key, now, session) });
       }
       if (!open) return send(res, 401, { code: "journal_locked", message: "The section is locked. Enter the PIN again." });
       // Open: every request keeps it open for another 30 minutes.
-      const done = (status, body, extra) => send(res, status, Object.assign({ until: iso(now + J_MS) }, body), Object.assign({ "Set-Cookie": journalCookie(req, cfg, key, now) }, extra || {}));
+      const done = (status, body, extra) => send(res, status, Object.assign({ until: iso(now + J_MS) }, body), Object.assign({ "Set-Cookie": journalCookie(req, cfg, key, now, session) }, extra || {}));
       const bad = (message) => done(400, { code: "invalid_argument", message });
       if (sub === "/" && req.method === "GET") return done(200, { entries: Object.values(await store.journalAll()).sort(byWhen) });
       if (sub === "/" && req.method === "POST") {

@@ -491,6 +491,11 @@ const get = (url, headers) => fetch(url, { redirect: "manual", headers: headers 
     // the journal cookie alone, or with someone else's sign-in, opens nothing
     assert.strictEqual((await api(j, "GET", "/api/journal")).status, 401);
     assert.strictEqual((await api(aram + "; " + j, "GET", "/api/journal")).status, 403);
+    // a new sign-in in the same browser (after a log out, even as the owner again) needs the PIN again
+    await new Promise((r) => setTimeout(r, 5));
+    const ownerAgain = cookieOf(await signIn(b, "pw-123")); assert.notStrictEqual(ownerAgain, owner);
+    assert.strictEqual((await api(ownerAgain + "; " + j, "GET", "/api/journal")).status, 401);
+    assert.strictEqual((await (await api(ownerAgain + "; " + j, "GET", "/api/journal/status")).json()).unlocked, false);
     // write, read, edit, delete
     const e1 = { id: "entry0001", day: "2026-11-29", time: "10:15", text: "  Met the accountant\r\nabout taxes  ", tags: ["Work", "work", " Meetings "] };
     r = await api(both(j), "POST", "/api/journal", { op: "put", entry: e1 });
