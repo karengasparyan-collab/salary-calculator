@@ -454,6 +454,172 @@ const get = (url, headers) => fetch(url, { redirect: "manual", headers: headers 
     const r = await changePw(base, AUTH.cookie, { current: "pw-123", next: "new-password-1" });
     assert.strictEqual(r.status, 503); assert.strictEqual((await r.json()).code, "no_database");
   });
+
+  // ---------- Karen's journal (owner only, PIN, kept apart from everything else) ----------
+  await t("journal: owner only, PIN first, 30 minutes open, nothing in /api/db, backups or history", async () => {
+    const store = DB.MemoryStore({ "team/a": { name: "A" } });
+    const s = createServer(configFromEnv({ APP_PASSWORD: "pw-123", JOURNAL_PIN: "1983" }), { store }); const b = await listen(s);
+    const owner = cookieOf(await signIn(b, "pw-123"));
+    const api = (cookie, method, p, body) => fetch(b + p, { method, headers: { cookie, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const jc = (r) => { const m = /glana_journal=([^;]*)/.exec(r.headers.get("set-cookie") || ""); return m ? "glana_journal=" + m[1] : ""; };
+    const both = (j) => owner + "; " + j;
+    // not signed in: nothing
+    assert.strictEqual((await fetch(b + "/api/journal/status")).status, 401);
+    // a co-founder with their own login: refused even with the right PIN, and their tries don't lock Karen out
+    const mk = await api(owner, "POST", "/api/users", { action: "create", login: "aram", name: "Aram", password: "aram-password", admin: true });
+    assert.strictEqual(mk.status, 200);
+    const aram = cookieOf(await fetch(b + "/login", { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "username=aram&password=aram-password" }));
+    assert.deepStrictEqual(await (await api(aram, "GET", "/api/journal/status")).json(), { owner: false, ready: false, unlocked: false });
+    for (let i = 0; i < 7; i++) { const r = await api(aram, "POST", "/api/journal/unlock", { pin: "1983" }); assert.strictEqual(r.status, 403); assert.strictEqual((await r.json()).code, "not_owner"); }
+    for (const [m, p2] of [["GET", "/api/journal"], ["POST", "/api/journal"], ["GET", "/api/journal/backups"], ["POST", "/api/journal/restore"]]) assert.strictEqual((await api(aram, m, p2, m === "POST" ? {} : null)).status, 403, p2);
+    // the owner without the PIN: locked
+    let st = await (await api(owner, "GET", "/api/journal/status")).json();
+    assert.deepStrictEqual([st.owner, st.ready, st.unlocked, st.triesLeft], [true, true, false, 5]);
+    assert.strictEqual((await api(owner, "GET", "/api/journal")).status, 401);
+    assert.strictEqual((await api(owner, "GET", "/api/journal", null)).headers.get("set-cookie"), null);
+    // wrong PIN, then the right one
+    let r = await api(owner, "POST", "/api/journal/unlock", { pin: "0000" });
+    assert.strictEqual(r.status, 403); assert.deepStrictEqual([(await r.json()).triesLeft], [4]);
+    r = await api(owner, "POST", "/api/journal/unlock", { pin: "1983" });
+    assert.strictEqual(r.status, 200);
+    const out = await r.json(); assert.strictEqual(out.missed, 1); assert.ok(out.missedAt);
+    const sc = r.headers.get("set-cookie");
+    assert.match(sc, /^glana_journal=j1\.\d+\.[\w-]{43}; Path=\/api\/journal; HttpOnly; SameSite=Strict$/); // no Max-Age: gone when the browser closes
+    assert.ok(!sc.includes("1983"));
+    const j = jc(r);
+    assert.strictEqual((await (await api(owner, "POST", "/api/journal/unlock", { pin: "1983" })).json()).missed, 0); // counted once, then cleared
+    // the journal cookie alone, or with someone else's sign-in, opens nothing
+    assert.strictEqual((await api(j, "GET", "/api/journal")).status, 401);
+    assert.strictEqual((await api(aram + "; " + j, "GET", "/api/journal")).status, 403);
+    // write, read, edit, delete
+    const e1 = { id: "entry0001", day: "2026-11-29", time: "10:15", text: "  Met the accountant\r\nabout taxes  ", tags: ["Work", "work", " Meetings "] };
+    r = await api(both(j), "POST", "/api/journal", { op: "put", entry: e1 });
+    assert.strictEqual(r.status, 200);
+    const saved = (await r.json()).entry;
+    assert.deepStrictEqual([saved.text, saved.tags, saved.time], ["Met the accountant\nabout taxes", ["work", "meetings"], "10:15"]);
+    assert.ok(saved.createdAt && saved.updatedAt);
+    assert.strictEqual((await api(both(j), "POST", "/api/journal", { op: "put", entry: { id: "entry0002", day: "2026-11-28", text: "Gym", tags: ["personal"] } })).status, 200);
+    for (const bad of [{ id: "x", day: "2026-11-29", text: "a" }, { id: "__proto__", day: "2026-11-29", text: "a" }, { id: "entry0003", day: "2026-13-01", text: "a" }, { id: "entry0003", day: "2026-11-29", text: "   " }, { id: "entry0003", day: "2026-11-29", time: "25:00", text: "a" }, { id: "entry0003", day: "2026-11-29", text: "x".repeat(5001) }, { id: "entry0003", day: "2026-11-29", text: "a", tags: ["x".repeat(25)] }, { id: "entry0003", day: "2026-11-29", text: "a", tags: "work" }])
+      assert.strictEqual((await api(both(j), "POST", "/api/journal", { op: "put", entry: bad })).status, 400, JSON.stringify(bad).slice(0, 80));
+    let list = (await (await api(both(j), "GET", "/api/journal")).json()).entries;
+    assert.deepStrictEqual(list.map((x) => x.id), ["entry0001", "entry0002"]); // newest day first
+    r = await api(both(j), "POST", "/api/journal", { op: "put", entry: Object.assign({}, e1, { text: "Met the accountant", createdAt: "2000-01-01T00:00:00.000Z" }) });
+    assert.strictEqual((await r.json()).entry.createdAt, saved.createdAt); // an edit keeps when it was written
+    assert.strictEqual((await api(both(j), "POST", "/api/journal", { op: "delete", id: "entry0002" })).status, 200);
+    list = (await (await api(both(j), "GET", "/api/journal")).json()).entries;
+    assert.deepStrictEqual(list.map((x) => [x.id, x.text]), [["entry0001", "Met the accountant"]]);
+    // kept apart: not in the shared data, the shared backups, a restore, or the change history
+    const allDb = JSON.stringify(await (await api(owner, "GET", "/api/db")).json());
+    assert.ok(!/accountant|entry0001/.test(allDb));
+    assert.strictEqual((await api(owner, "POST", "/api/backups")).status, 200);
+    const bl = (await (await api(owner, "GET", "/api/backups")).json()).backups;
+    const bfull = JSON.stringify(await (await api(owner, "GET", "/api/backups/get?id=" + bl[0].id)).json());
+    assert.ok(!/accountant|entry0001/.test(bfull));
+    assert.strictEqual((await api(owner, "PUT", "/api/db", { docs: { "team/b": { name: "B" } } })).status, 200);
+    assert.strictEqual(Object.keys(await store.journalAll()).length, 1);
+    assert.ok(!/journal|accountant|1983/i.test(JSON.stringify(await store.getLog(500))));
+    assert.ok(!JSON.stringify(await store.getAuth()).includes("1983"));
+    assert.strictEqual((await api(owner, "GET", "/api/db/doc?path=journal")).status, 400);
+    // its own backups: by hand, before a restore; download; restore one
+    r = await api(both(j), "POST", "/api/journal/backups"); assert.strictEqual(r.status, 200);
+    let jb = (await r.json()).backups; assert.deepStrictEqual(jb.map((x) => [x.reason, x.count]), [["manual", 1], ["weekly", 1]]); // weekly: before the first change of the week
+    const file = await (await api(both(j), "GET", "/api/journal/backups/get?id=" + jb[0].id)).json();
+    assert.deepStrictEqual([file.app, file.entries.length, file.entries[0].text], ["glana-journal", 1, "Met the accountant"]);
+    r = await api(both(j), "POST", "/api/journal/restore", { entries: [{ id: "old00001", day: "2025-01-02", time: "", text: "Old", tags: ["personal"], createdAt: "2025-01-02T10:00:00.000Z", updatedAt: "2025-01-02T10:00:00.000Z" }] });
+    assert.strictEqual(r.status, 200); assert.strictEqual((await r.json()).count, 1);
+    list = (await (await api(both(j), "GET", "/api/journal")).json()).entries;
+    assert.deepStrictEqual(list.map((x) => [x.id, x.createdAt]), [["old00001", "2025-01-02T10:00:00.000Z"]]);
+    jb = (await (await api(both(j), "GET", "/api/journal/backups")).json()).backups;
+    assert.deepStrictEqual(jb.map((x) => x.reason), ["before restore", "manual", "weekly"]);
+    assert.strictEqual((await api(both(j), "POST", "/api/journal/restore", { backupId: jb[0].id })).status, 200);
+    assert.deepStrictEqual(Object.keys(await store.journalAll()), ["entry0001"]);
+    assert.strictEqual((await api(both(j), "POST", "/api/journal/restore", { entries: [{ id: "bad" }] })).status, 400);
+    assert.strictEqual((await api(both(j), "POST", "/api/journal/restore", { app: "glana-pay", docs: {} })).status, 400);
+    // admins see no trace of it
+    assert.ok(!/journal|accountant/i.test(JSON.stringify(await (await api(aram, "GET", "/api/backups")).json())));
+    assert.ok(!/journal|accountant/i.test(JSON.stringify(await (await api(aram, "GET", "/api/history")).json())));
+    // lock: the cookie is cleared
+    r = await api(both(j), "POST", "/api/journal/lock");
+    assert.match(r.headers.get("set-cookie"), /^glana_journal=; Path=\/api\/journal; HttpOnly; SameSite=Strict; Max-Age=0$/);
+    // 30 minutes without use: locked again; using it keeps it open
+    const realNow = Date.now;
+    try {
+      const j2 = jc(await api(owner, "POST", "/api/journal/unlock", { pin: "1983" }));
+      Date.now = () => realNow() + 29 * 60000; const r2 = await api(both(j2), "GET", "/api/journal"); assert.strictEqual(r2.status, 200);
+      const j3 = jc(r2);
+      Date.now = () => realNow() + 31 * 60000; assert.strictEqual((await api(both(j2), "GET", "/api/journal")).status, 401);
+      assert.strictEqual((await api(both(j3), "GET", "/api/journal")).status, 200);
+    } finally { Date.now = realNow; }
+    // a forged cookie
+    const fake = "glana_journal=j1." + (Date.now() + 3600000) + "." + "A".repeat(43);
+    assert.strictEqual((await api(both(fake), "GET", "/api/journal")).status, 401);
+    // change the PIN: needs the current one; the old PIN and old open browsers stop working
+    const j4 = jc(await api(owner, "POST", "/api/journal/unlock", { pin: "1983" }));
+    const j5 = jc(await api(owner, "POST", "/api/journal/unlock", { pin: "1983" }));
+    assert.strictEqual((await api(both(j4), "POST", "/api/journal/pin", { current: "1983", next: "12" })).status, 400);
+    assert.strictEqual((await api(both(j4), "POST", "/api/journal/pin", { current: "1983", next: "1983" })).status, 400);
+    assert.strictEqual((await api(both(j4), "POST", "/api/journal/pin", { current: "0000", next: "2468" })).status, 403);
+    r = await api(both(j4), "POST", "/api/journal/pin", { current: "1983", next: "2468" }); assert.strictEqual(r.status, 200);
+    const j6 = jc(r);
+    assert.strictEqual((await api(both(j6), "GET", "/api/journal")).status, 200);
+    assert.strictEqual((await api(both(j5), "GET", "/api/journal")).status, 401);
+    assert.strictEqual((await api(owner, "POST", "/api/journal/unlock", { pin: "1983" })).status, 403);
+    assert.strictEqual((await api(owner, "POST", "/api/journal/unlock", { pin: "2468" })).status, 200);
+    const ja = await store.getJournalAuth(); assert.ok(ja.hash && ja.salt && !JSON.stringify(ja).includes("2468"));
+    // changing the owner's password shuts open journals too
+    const j7 = jc(await api(owner, "POST", "/api/journal/unlock", { pin: "2468" }));
+    s.close();
+    // 5 wrong PINs: locked for an hour, even with the right one, and the count survives a restart
+    const s2 = createServer(configFromEnv({ APP_PASSWORD: "pw-123", JOURNAL_PIN: "1983" }), { store }); const b2 = await listen(s2);
+    const o2 = cookieOf(await signIn(b2, "pw-123"));
+    const api2 = (method, p, body) => fetch(b2 + p, { method, headers: { cookie: o2, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    for (let i = 0; i < 4; i++) assert.strictEqual((await api2("POST", "/api/journal/unlock", { pin: "9999" })).status, 403);
+    s2.close();
+    const s3 = createServer(configFromEnv({ APP_PASSWORD: "pw-123", JOURNAL_PIN: "1983" }), { store }); const b3 = await listen(s3);
+    const api3 = (method, p, body) => fetch(b3 + p, { method, headers: { cookie: o2, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    r = await api3("POST", "/api/journal/unlock", { pin: "9999" }); assert.strictEqual(r.status, 429);
+    assert.ok((await r.json()).lockedUntil);
+    assert.strictEqual((await api3("POST", "/api/journal/unlock", { pin: "2468" })).status, 429);
+    st = await (await api3("GET", "/api/journal/status")).json(); assert.ok(st.lockedUntil);
+    try {
+      Date.now = () => realNow() + 61 * 60000;
+      r = await api3("POST", "/api/journal/unlock", { pin: "2468" }); assert.strictEqual(r.status, 200);
+      assert.strictEqual((await r.json()).missed, 5);
+    } finally { Date.now = realNow; }
+    // a new JOURNAL_PIN on the server replaces the one set inside (the way back in after forgetting it)
+    s3.close();
+    const s4 = createServer(configFromEnv({ APP_PASSWORD: "pw-123", JOURNAL_PIN: "5555" }), { store }); const b4 = await listen(s4);
+    const api4 = (cookie, method, p, body) => fetch(b4 + p, { method, headers: { cookie, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    assert.strictEqual((await api4(o2 + "; " + j7, "GET", "/api/journal")).status, 401);
+    assert.strictEqual((await api4(o2, "POST", "/api/journal/unlock", { pin: "2468" })).status, 403);
+    assert.strictEqual((await api4(o2, "POST", "/api/journal/unlock", { pin: "5555" })).status, 200);
+    assert.deepStrictEqual(Object.keys(await store.journalAll()), ["entry0001"]); // the entries are still there
+    s4.close();
+    // without JOURNAL_PIN the section stays shut
+    const s5 = createServer(configFromEnv({ APP_PASSWORD: "pw-123" }), { store }); const b5 = await listen(s5);
+    const o5 = cookieOf(await signIn(b5, "pw-123"));
+    assert.deepStrictEqual(await (await fetch(b5 + "/api/journal/status", { headers: { cookie: o5 } })).json(), { owner: true, ready: false, unlocked: false });
+    r = await fetch(b5 + "/api/journal/unlock", { method: "POST", headers: { cookie: o5, "content-type": "application/json" }, body: JSON.stringify({ pin: "" }) });
+    assert.strictEqual(r.status, 503); assert.strictEqual((await r.json()).code, "not_set_up");
+    s5.close();
+  });
+  await t("journal: changing the owner password shuts it", async () => {
+    const store = DB.MemoryStore();
+    const s = createServer(configFromEnv({ APP_PASSWORD: "pw-123", JOURNAL_PIN: "1983" }), { store }); const b = await listen(s);
+    let owner = cookieOf(await signIn(b, "pw-123"));
+    const call = (cookie, method, p, body) => fetch(b + p, { method, headers: { cookie, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const r = await call(owner, "POST", "/api/journal/unlock", { pin: "1983" });
+    const j = /glana_journal=([^;]*)/.exec(r.headers.get("set-cookie"))[0];
+    assert.strictEqual((await call(owner + "; " + j, "GET", "/api/journal")).status, 200);
+    const ch = await call(owner, "POST", "/api/password", { current: "pw-123", next: "a-new-long-password" });
+    assert.strictEqual(ch.status, 200); owner = cookieOf(ch);
+    assert.strictEqual((await call(owner + "; " + j, "GET", "/api/journal")).status, 401);
+    s.close();
+  });
+  await t("journal: without a database → clear 503", async () => {
+    const r1 = await fetch(base + "/api/journal/status", { headers: AUTH });
+    assert.strictEqual(r1.status, 503); assert.strictEqual((await r1.json()).code, "no_database");
+  });
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "glana-"));
   const file = path.join(tmp, "db.json");
   await dbSuite("file db", DB.FileStore(file));
@@ -472,6 +638,21 @@ const get = (url, headers) => fetch(url, { redirect: "manual", headers: headers 
     assert.deepStrictEqual((await again.getBackup("b3")).docs, { "team/a": { name: "A3" } });
     assert.strictEqual(await again.getBackup("../db"), null);
   });
+  await t("file db keeps the journal in its own file, apart from the shared data", async () => {
+    const a = DB.FileStore(file);
+    await a.journalPut("e1", { id: "e1", text: "secret" }); await a.putJournalAuth({ hash: "h" });
+    await a.addJournalBackup({ id: "jb1", at: "2099-01-01", reason: "manual", docs: { e1: { id: "e1" } } }, 10);
+    await a.replaceAll({ "team/c": { name: "C" } });
+    const again = DB.FileStore(file);
+    assert.deepStrictEqual(await again.journalAll(), { e1: { id: "e1", text: "secret" } });
+    assert.deepStrictEqual(await again.getJournalAuth(), { hash: "h" });
+    assert.deepStrictEqual((await again.listJournalBackups()).map((x) => x.id), ["jb1"]);
+    assert.ok(!fs.readFileSync(file, "utf8").includes("secret"));
+    assert.ok(fs.existsSync(path.join(tmp, "journal.json")));
+    assert.strictEqual((fs.statSync(path.join(tmp, "journal.json")).mode & 0o077), 0); // only this user can read it
+    await again.journalReplace({ e2: { id: "e2" } }); await again.journalDel("e2");
+    assert.deepStrictEqual(await DB.FileStore(file).journalAll(), {});
+  });
   fs.rmSync(tmp, { recursive: true, force: true });
 
   // fake Upstash REST API (just the commands store.js uses)
@@ -481,9 +662,10 @@ const get = (url, headers) => fetch(url, { redirect: "manual", headers: headers 
     if (cmd === "LPUSH") { list.unshift(a[1]); return list.length; }
     if (cmd === "LTRIM") { list.length = Math.min(list.length, a[2] + 1); return "OK"; }
     if (cmd === "LRANGE") return list.slice(a[1], a[2] + 1);
-    if (/:backup/.test(String(a[0]))) {
+    if (/:backup|:journal(backups|backupmeta)?$/.test(String(a[0]))) {
       const hh = kv.get(a[0]) || new Map(); kv.set(a[0], hh);
-      if (cmd === "HSET") { hh.set(a[1], a[2]); return 1; }
+      if (cmd === "HSET") { for (let i = 1; i < a.length; i += 2) hh.set(a[i], a[i + 1]); return 1; }
+      if (cmd === "DEL") { hh.clear(); return 1; }
       if (cmd === "HGET") return hh.has(a[1]) ? hh.get(a[1]) : null;
       if (cmd === "HGETALL") return [...hh].flat();
       if (cmd === "HDEL") { let n = 0; for (const f of a.slice(1)) n += hh.delete(f) ? 1 : 0; return n; }
@@ -494,7 +676,7 @@ const get = (url, headers) => fetch(url, { redirect: "manual", headers: headers 
     if (cmd === "HDEL") return hash.delete(a[1]) ? 1 : 0;
     if (cmd === "DEL") { hash.clear(); return 1; }
     if (cmd === "INCR") return ++rev;
-    if (cmd === "GET" && a[0].endsWith(":auth")) return kv.has(a[0]) ? kv.get(a[0]) : null;
+    if (cmd === "GET" && /:(journal)?auth$/.test(a[0])) return kv.has(a[0]) ? kv.get(a[0]) : null;
     if (cmd === "SET") { kv.set(a[0], a[1]); return "OK"; }
     if (cmd === "GET") return rev ? String(rev) : null;
     throw new Error("unknown " + cmd);
@@ -522,6 +704,21 @@ const get = (url, headers) => fetch(url, { redirect: "manual", headers: headers 
     const l = await r.listBackups(); assert.deepStrictEqual(l.map((x) => [x.id, x.parts]), [["b3", 3], ["b2", 1]]);
     assert.deepStrictEqual((await r.getBackup("b3")).docs, big); assert.strictEqual(await r.getBackup("b1"), null);
     assert.deepStrictEqual([...kv.get("glanapay:backups").keys()].sort(), ["b2:0", "b3:0", "b3:1", "b3:2"]);
+  });
+  await t("redis db keeps the journal under its own keys (in pieces on restore)", async () => {
+    const r = DB.RedisStore(upUrl, "up-token");
+    await r.journalPut("e1", { id: "e1", text: "secret" });
+    assert.deepStrictEqual(await r.journalAll(), { e1: { id: "e1", text: "secret" } });
+    assert.ok(!JSON.stringify((await r.all()).docs).includes("secret"));
+    await r.putJournalAuth({ hash: "h" }); assert.deepStrictEqual(await r.getJournalAuth(), { hash: "h" });
+    const many = {}; for (let i = 0; i < 300; i++) many["e" + i] = { id: "e" + i, text: "y".repeat(2000) };
+    await r.journalReplace(many);
+    assert.strictEqual(Object.keys(await r.journalAll()).length, 300);
+    await r.journalDel("e0"); assert.strictEqual(Object.keys(await r.journalAll()).length, 299);
+    await r.addJournalBackup({ id: "jb1", at: "2099-01-01", reason: "manual", docs: many }, 10);
+    assert.strictEqual(Object.keys((await r.getJournalBackup("jb1")).docs).length, 300);
+    assert.deepStrictEqual((await r.listBackups()).map((x) => x.id), ["b3", "b2"]); // the shared backups are separate
+    await r.journalReplace({}); assert.deepStrictEqual(await r.journalAll(), {});
   });
   await t("redis db uses transactions for writes", () => assert.ok(seen.includes("INCR") && seen.includes("HGETALL")));
   await t("redis db: wrong token → clear error", async () => {

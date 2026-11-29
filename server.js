@@ -11,6 +11,8 @@
  *                                Required unless the server only listens on this computer.
  *                                Can be replaced from Settings → Password (needs the shared database).
  *   SESSION_SECRET               optional extra secret for signing the sign-in cookie (see "sign-in" below)
+ *   JOURNAL_PIN                  PIN of the owner's private section ("Karen"). Without it the section stays shut.
+ *                                Can be replaced from inside the section (needs the shared database).
  *   PORT, HOST                   default 8080; 127.0.0.1 without a password, 0.0.0.0 with one
  *   KV_REST_API_URL / _TOKEN     shared database (Upstash Redis, added by Vercel). Without it, a normal
  *                                computer saves to data/db.json; on Vercel the app falls back to the browser.
@@ -65,6 +67,7 @@ function configFromEnv(env) {
     user: env.APP_USER || "glana", // only pre-fills a hidden field so password managers can file the password under a name
     password,
     sessionSecret: env.SESSION_SECRET || "",
+    journalPin: env.JOURNAL_PIN || "",
     port: Number(env.PORT) || 8080,
     host: env.HOST || (password ? "0.0.0.0" : "127.0.0.1"),
     trustProxy: !!env.VERCEL, // behind Vercel the visitor's address is in X-Forwarded-For
@@ -388,6 +391,67 @@ async function handleDb(req, res, url, store, who, hooks) {
   }
 }
 
+// ---------- Karen's journal (the owner's private section) ----------
+// Only the owner account can open it, and only with the PIN (JOURNAL_PIN, or the one set inside the section, which
+// is stored as a scrypt hash tied to JOURNAL_PIN the same way the owner password is tied to APP_PASSWORD).
+// After the PIN a second cookie opens it for 30 minutes (renewed while it is used; gone when the browser closes).
+// That cookie is sent only to /api/journal and is signed with a key made from the PIN and the owner's password,
+// so changing either one shuts every open journal. 5 wrong PINs shut it for an hour, counted in the database
+// (Vercel restarts don't reset it). Entries are kept under keys of their own (store.js): never in /api/db, the
+// shared backups, restores or the change history.
+const J_COOKIE = "glana_journal", J_MS = 30 * 60000, PIN_TRIES = 5, PIN_LOCK_MS = 3600000, J_BACKUP_KEEP = 10;
+const PIN_MIN = 4, PIN_MAX = 64, J_MAX = 50000, J_TEXT_MAX = 5000;
+const J_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{5,39}$/, J_TIME = /^([01]\d|2[0-3]):[0-5]\d$/, ISO_AT = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/;
+const pinTag = (cfg) => crypto.createHmac("sha256", "glana-journal-pin-tag").update(cfg.journalPin).digest("hex");
+const pinRecord = (ja, cfg) => (ja && typeof ja.salt === "string" && typeof ja.hash === "string" && ja.envTag === pinTag(cfg) ? ja : null);
+function pinOk(given, cfg, rec) {
+  if (typeof given !== "string" || given.length > PIN_MAX) return false;
+  return rec ? hashOk(given, rec) : crypto.timingSafeEqual(sha(given), sha(cfg.journalPin));
+}
+const journalKey = (cfg, auth, rec) => sha(["glana-journal", cfg.sessionSecret, cfg.journalPin, rec ? rec.hash : "", sessionKey(cfg, ownerRecord(auth, cfg)).toString("hex")].join("\n"));
+function journalOpen(token, key, now) {
+  const m = /^j1\.(\d{1,16})\.([A-Za-z0-9_-]{43})$/.exec(token || "");
+  return !!m && Number(m[1]) > now && sameSig(m[2], sign(key, "j1." + m[1]));
+}
+function journalCookie(req, cfg, key, now) {
+  const https = cfg.hosted || !!(req.socket && req.socket.encrypted) || String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https";
+  const tail = `; Path=/api/journal; HttpOnly; SameSite=Strict${https ? "; Secure" : ""}`;
+  if (!key) return J_COOKIE + "=" + tail + "; Max-Age=0";
+  const exp = now + J_MS;
+  return `${J_COOKIE}=j1.${exp}.${sign(key, "j1." + exp)}${tail}`; // no Max-Age: the browser forgets it when it closes
+}
+function checkNewPin(next, current) {
+  if (typeof next !== "string") return "Send the new PIN.";
+  if (next.length < PIN_MIN) return `The new PIN needs at least ${PIN_MIN} characters.`;
+  if (next.length > PIN_MAX) return `The new PIN can have ${PIN_MAX} characters at most.`;
+  if (!next.trim()) return "The new PIN can't be only spaces.";
+  if (current != null && next === current) return "The new PIN is the same as the current one.";
+  return null;
+}
+/** One journal entry from the browser (or a backup file). Returns the clean entry or { error }. */
+function cleanEntry(o, prev, nowIso, keepDates) {
+  if (!o || typeof o !== "object" || Array.isArray(o)) return { error: "Send an entry." };
+  if (typeof o.id !== "string" || !J_ID.test(o.id)) return { error: "The entry has no valid id." };
+  if (typeof o.day !== "string" || !ISO_DAY.test(o.day) || !E.parseDate(o.day)) return { error: "Pick a day (YYYY-MM-DD)." };
+  const time = o.time == null ? "" : String(o.time);
+  if (time && !J_TIME.test(time)) return { error: "The time must look like 14:30." };
+  const text = typeof o.text === "string" ? o.text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim() : "";
+  if (!text) return { error: "Write what you did." };
+  if (text.length > J_TEXT_MAX) return { error: `An entry can have ${J_TEXT_MAX.toLocaleString("en-US")} characters at most.` };
+  if (o.tags != null && !Array.isArray(o.tags)) return { error: "Tags must be a list." };
+  const tags = [];
+  for (const t of o.tags || []) {
+    const v = String(t).replace(/[\u0000-\u001f\u007f]/g, "").trim().toLowerCase();
+    if (!v) continue;
+    if (v.length > 24) return { error: "A tag can have 24 characters at most." };
+    if (!tags.includes(v)) tags.push(v);
+  }
+  if (tags.length > 8) return { error: "8 tags at most." };
+  const at = (v) => (typeof v === "string" && ISO_AT.test(v) && !isNaN(Date.parse(v)) ? v : null);
+  return { id: o.id, day: o.day, time, text, tags, createdAt: (prev && prev.createdAt) || (keepDates && at(o.createdAt)) || nowIso, updatedAt: (keepDates && at(o.updatedAt)) || nowIso };
+}
+const byWhen = (a, b) => (a.day + (a.time || "99:99") + a.createdAt < b.day + (b.time || "99:99") + b.createdAt ? 1 : -1);
+
 // ---------- server ----------
 const BACKUP_KEEP = 10, WEEK_MS = 7 * 86400000;
 function statusBody(cfg, store, canChange, auth, who) {
@@ -485,6 +549,124 @@ function createHandler(cfg, opts) {
     } else return bad("Unknown action.");
     return send(res, 200, { ok: true, users: list() });
   }
+  /** Karen's journal: /api/journal/… (owner only, PIN first). Nothing here is written to the change history. */
+  let lastJBackup = null;
+  async function journalBackup(reason, now) {
+    const docs = await store.journalAll();
+    if (!Object.keys(docs).length) return null;
+    const at = new Date(now).toISOString();
+    const b = { id: at.replace(/\D/g, "").slice(0, 14) + "-" + crypto.randomBytes(3).toString("hex"), at, reason, docs };
+    await store.addJournalBackup(b, J_BACKUP_KEEP); lastJBackup = now;
+    return b;
+  }
+  async function weeklyJournalBackup(now) {
+    try {
+      if (lastJBackup == null) { const l = await store.listJournalBackups(); lastJBackup = l.length ? Date.parse(l[0].at) : 0; }
+      if (now - lastJBackup >= WEEK_MS) await journalBackup("weekly", now);
+    } catch (e) { console.error("journal backup:", e && e.message); }
+  }
+  async function handleJournal(req, res, url, who, auth, now) {
+    const sub = url.pathname.slice("/api/journal".length) || "/";
+    if (!who.owner) {
+      if (sub === "/status" && req.method === "GET") return send(res, 200, { owner: false, ready: false, unlocked: false });
+      return send(res, 403, { code: "not_owner", message: "This section opens only with Karen's own login." });
+    }
+    if (!store || !store.journalAll) return send(res, 503, { code: "no_database", message: "This section needs the shared database (Vercel: Storage → Upstash for Redis)." });
+    if (!cfg.journalPin) {
+      if (sub === "/status" && req.method === "GET") return send(res, 200, { owner: true, ready: false, unlocked: false });
+      return send(res, 503, { code: "not_set_up", message: "Set JOURNAL_PIN on the server (Vercel: Settings → Environment Variables), then redeploy." });
+    }
+    const ja = (await store.getJournalAuth()) || {};
+    const rec = pinRecord(ja, cfg);
+    let key = journalKey(cfg, auth, rec);
+    const open = journalOpen(readCookie(req, J_COOKIE), key, now);
+    const lockedUntil = Number(ja.lockedUntil) > now ? Number(ja.lockedUntil) : null;
+    const triesLeft = PIN_TRIES - (ja.fails || []).filter((t) => now - t < PIN_LOCK_MS).length;
+    const iso = (t) => new Date(t).toISOString();
+    /** A wrong PIN: count it; the fifth within an hour shuts the section for an hour. */
+    async function wrongPin() {
+      const next = Object.assign({}, ja, { fails: (ja.fails || []).filter((t) => now - t < PIN_LOCK_MS).concat(now), missed: (Number(ja.missed) || 0) + 1, missedAt: iso(now) });
+      let left = PIN_TRIES - next.fails.length;
+      if (left <= 0) { next.lockedUntil = now + PIN_LOCK_MS; next.fails = []; left = 0; }
+      await store.putJournalAuth(next);
+      return left > 0
+        ? send(res, 403, { code: "wrong_pin", message: `Wrong PIN. ${left} ${left === 1 ? "try" : "tries"} left before it locks for an hour.`, triesLeft: left })
+        : send(res, 429, { code: "pin_locked", message: "Too many wrong PINs. The section is locked for an hour.", lockedUntil: iso(next.lockedUntil) });
+    }
+    const json = async (limit) => { const o = JSON.parse(await readBody(req, limit)); if (!o || typeof o !== "object") throw new SyntaxError("not an object"); return o; };
+    try {
+      if (sub === "/status" && req.method === "GET") return send(res, 200, { owner: true, ready: true, unlocked: open, lockedUntil: lockedUntil ? iso(lockedUntil) : null, triesLeft, pinChangedAt: rec ? rec.changedAt : null });
+      if (sub === "/lock" && req.method === "POST") return send(res, 200, { ok: true }, { "Set-Cookie": journalCookie(req, cfg, null, now) });
+      if (sub === "/unlock" && req.method === "POST") {
+        if (lockedUntil) return send(res, 429, { code: "pin_locked", message: "Too many wrong PINs. The section is locked for an hour.", lockedUntil: iso(lockedUntil) });
+        let o; try { o = await json(1024); } catch (e) { return send(res, 400, { code: "bad_request", message: "Send the PIN." }); }
+        if (!pinOk(o.pin, cfg, rec)) return await wrongPin();
+        const missed = Number(ja.missed) || 0, missedAt = ja.missedAt || null;
+        if (missed || (ja.fails || []).length || ja.lockedUntil) await store.putJournalAuth(Object.assign({}, ja, { fails: [], missed: 0, missedAt: null, lockedUntil: null }));
+        return send(res, 200, { ok: true, until: iso(now + J_MS), missed, missedAt }, { "Set-Cookie": journalCookie(req, cfg, key, now) });
+      }
+      if (!open) return send(res, 401, { code: "journal_locked", message: "The section is locked. Enter the PIN again." });
+      // Open: every request keeps it open for another 30 minutes.
+      const done = (status, body, extra) => send(res, status, Object.assign({ until: iso(now + J_MS) }, body), Object.assign({ "Set-Cookie": journalCookie(req, cfg, key, now) }, extra || {}));
+      const bad = (message) => done(400, { code: "invalid_argument", message });
+      if (sub === "/" && req.method === "GET") return done(200, { entries: Object.values(await store.journalAll()).sort(byWhen) });
+      if (sub === "/" && req.method === "POST") {
+        let o; try { o = await json(64 * 1024); } catch (e) { return bad("Send a small JSON body."); }
+        if (o.op === "delete") {
+          if (typeof o.id !== "string" || !J_ID.test(o.id)) return bad("Unknown entry.");
+          await weeklyJournalBackup(now); await store.journalDel(o.id);
+          return done(200, { ok: true });
+        }
+        if (o.op !== "put") return bad("Unknown operation.");
+        const all = await store.journalAll();
+        const prev = o.entry && typeof o.entry.id === "string" && Object.prototype.hasOwnProperty.call(all, o.entry.id) ? all[o.entry.id] : null;
+        if (!prev && Object.keys(all).length >= J_MAX) return bad(`${J_MAX.toLocaleString("en-US")} entries at most. Download a backup and delete old ones.`);
+        const e = cleanEntry(o.entry, prev, iso(now), false);
+        if (e.error) return bad(e.error);
+        await weeklyJournalBackup(now); await store.journalPut(e.id, e);
+        return done(200, { ok: true, entry: e });
+      }
+      if (sub === "/pin" && req.method === "POST") {
+        if (!store.putJournalAuth) return bad("Changing the PIN needs the shared database.");
+        let o; try { o = await json(1024); } catch (e) { return bad("Send the current and the new PIN."); }
+        const err = checkNewPin(o.next, typeof o.current === "string" ? o.current : null);
+        if (err) return bad(err);
+        if (!pinOk(o.current, cfg, rec)) return await wrongPin();
+        const next = Object.assign({}, ja, hashPassword(o.next), { envTag: pinTag(cfg), changedAt: iso(now), fails: [], lockedUntil: null });
+        await store.putJournalAuth(next);
+        key = journalKey(cfg, auth, next); // the old key is gone: other open browsers are shut, this one stays open
+        return done(200, { ok: true, pinChangedAt: next.changedAt });
+      }
+      if (sub === "/backups" && req.method === "GET") return done(200, { backups: await store.listJournalBackups(), keep: J_BACKUP_KEEP });
+      if (sub === "/backups" && req.method === "POST") {
+        const b = await journalBackup("manual", now);
+        if (!b) return bad("There is nothing to back up yet.");
+        return done(200, { ok: true, backups: await store.listJournalBackups(), keep: J_BACKUP_KEEP });
+      }
+      if (sub === "/backups/get" && req.method === "GET") {
+        const b = await store.getJournalBackup(String(url.searchParams.get("id") || ""));
+        if (!b) return done(404, { code: "invalid_argument", message: "No such backup." });
+        return done(200, { app: "glana-journal", version: 1, exportedAt: b.at, reason: b.reason, entries: Object.values(b.docs).sort(byWhen) });
+      }
+      if (sub === "/restore" && req.method === "POST") {
+        let o; try { o = await json(4 * 1024 * 1024); } catch (e) { return done(e && e.status === 413 ? 413 : 400, { code: "invalid_argument", message: e && e.status === 413 ? "The file is too large." : "This is not a journal backup." }); }
+        let list = o.entries;
+        if (typeof o.backupId === "string") { const b = await store.getJournalBackup(o.backupId); if (!b) return done(404, { code: "invalid_argument", message: "No such backup." }); list = Object.values(b.docs); }
+        if (!Array.isArray(list)) return bad("This is not a journal backup.");
+        if (list.length > J_MAX) return bad(`${J_MAX.toLocaleString("en-US")} entries at most.`);
+        const docs = {};
+        for (const x of list) { const e = cleanEntry(x, null, iso(now), true); if (e.error) return bad(`An entry in the backup is not valid: ${e.error}`); docs[e.id] = e; }
+        try { await journalBackup("before restore", now); } catch (e) { console.error("journal backup:", e && e.message); }
+        await store.journalReplace(docs);
+        return done(200, { ok: true, count: Object.keys(docs).length });
+      }
+      return done(405, { code: "bad_request", message: "Not allowed." });
+    } catch (e) {
+      if (e instanceof SyntaxError) return send(res, 400, { code: "invalid_argument", message: "Send JSON." });
+      if (e && e.status && e.code) return send(res, e.status, { code: e.code, message: e.message });
+      throw e;
+    }
+  }
   /** Settings → Backup (admins only): list, download one, make one now. */
   async function handleBackups(req, res, url, who, now) {
     if (!who.admin) return send(res, 403, { code: "forbidden", message: "Only an admin can use backups." });
@@ -578,6 +760,7 @@ function createHandler(cfg, opts) {
         if (url.pathname === "/api/users") return await handleUsers(req, res, who, auth, now);
       }
       if (req.method === "GET" && url.pathname === "/api/status") return send(res, 200, statusBody(cfg, store, canChange, auth, who));
+      if (url.pathname === "/api/journal" || url.pathname.startsWith("/api/journal/")) return await handleJournal(req, res, url, who, auth, now);
       if (url.pathname === "/api/db" || url.pathname === "/api/db/doc") return await handleDb(req, res, url, store, who, hooks(now));
       if (url.pathname === "/api/history") {
         if (req.method !== "GET") return send(res, 405, { code: "bad_request", message: "Use GET." });
