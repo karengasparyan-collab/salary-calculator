@@ -15,8 +15,10 @@ const fmtDate = (d) => { if (!d) return "—"; const [y, m, dd] = d.split("-"); 
 const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
 // ---------------- presentation helpers (icons, avatars, colour cues; no pay logic) ----------------
-const svgI = (d, cls) => `<svg class="i${cls ? " " + cls : ""}" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const svgI = (d, cls) => `<svg class="i${cls ? " " + cls : ""}" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
+  trophy: svgI('<path d="M8 4.5h8v5a4 4 0 0 1-8 0z"/><path d="M8 6.5H5.5a2.5 2.5 0 0 0 2.6 3.4M16 6.5h2.5a2.5 2.5 0 0 1-2.6 3.4"/><path d="M12 13.5v3M8.5 19.5h7M10 16.5h4"/>'),
+  trend: svgI('<path d="M4 17l5.5-5.5 3.5 3.5 7-7"/><path d="M15 8h5v5"/>'),
   payroll: svgI('<rect x="3" y="6" width="18" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6.5 10v4M17.5 10v4"/>'),
   tasks: svgI('<path d="M8.5 11.5l3 3 8-8.5"/><path d="M20 12.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8.5"/>'),
   hours: svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
@@ -461,7 +463,7 @@ function viewPayroll() {
     ${final ? `<div class="flow-note quiet">Results saved ${esc(new Date(final.savedAt).toLocaleString())}. ${differs ? `<span class="warntext">Numbers changed since then.</span>` : ""}</div>` : ""}
   </div>
   <div class="grid-kpi">
-    <div class="card kpi hero"><div class="k">${shadow ? "Would pay (new system)" : "Total pay"}</div><div class="v num">${amd(tot.total)}</div><div class="d">AMD · <i class="lg lg-base"></i>base ${amd(tot.base)} + <i class="lg lg-bonus"></i>bonus ${amd(tot.bonus)}</div>${tot.base + tot.bonus > 0 ? mixBar(tot.base, tot.bonus, tot.extra) : ""}</div>
+    <div class="card kpi hero stub"><div class="k">${shadow ? "Would pay (new system)" : "Total pay"}</div><div class="v num">${amd(tot.total)}</div><div class="d">AMD · <i class="lg lg-base"></i>base ${amd(tot.base)} + <i class="lg lg-bonus"></i>bonus ${amd(tot.bonus)}</div>${tot.base + tot.bonus > 0 ? mixBar(tot.base, tot.bonus, tot.extra) : ""}</div>
     <div class="card kpi"><div class="k">Current salaries</div><div class="v num">${amd(tot.cur)}</div><div class="d num">New system: <span class="delta ${tot.total - tot.cur >= 0 ? "pos" : "neg"}">${tot.total - tot.cur >= 0 ? "+" : "−"}${amd(Math.abs(tot.total - tot.cur))}${tot.cur ? ` (${tot.total - tot.cur >= 0 ? "+" : "−"}${Math.abs((tot.total - tot.cur) / tot.cur * 100).toFixed(1)}%)` : ""}</span></div></div>
     <div class="card kpi"><div class="k">Average task score</div><div class="v num">${avg == null ? "—" : avg.toFixed(1)}</div><div class="d">${scored.length} of ${rs.length} people scored</div>${avg == null ? "" : `<div class="meter" aria-hidden="true"><span class="fill" style="width:${clampPct(avg)}%"></span>${c.bands.filter((b) => b.min > 0 && b.min < 100).map((b) => `<i style="left:${b.min}%"></i>`).join("")}</div>`}</div>
     <div class="card kpi"><div class="k">Bonus paid out</div><div class="v num">${tot.base ? pct(tot.bonus / tot.base * 100) : "—"}</div><div class="d">of base (normal good = ${normPct}%)</div>${tot.base ? `<div class="meter" aria-hidden="true"><span class="fill" style="width:${clampPct(tot.bonus / tot.base * 100 / maxPct * 100)}%"></span><i class="mark" style="left:${clampPct(normPct / maxPct * 100)}%"></i></div>` : ""}</div>
@@ -473,9 +475,9 @@ function viewPayroll() {
     <tbody>${rs.map((r) => `
       <tr class="click" data-action="slip" data-id="${esc(r.memberId)}">
         <td><div class="who">${avatar(r.name)}<div><b>${esc(r.name)}</b>${r.warnings.length ? ` <span class="warnicon" title="${esc(r.warnings.join("\n"))}">!</span>` : ""}<div class="small muted">${r.tasks.length} task${r.tasks.length === 1 ? "" : "s"}${r.scoreBasis === "pool" ? " · quiet month" : r.scoreBasis === "default" ? " · default" : ""}</div></div></div></td>
-        <td class="n">${r.score == null ? "—" : `${r.score.toFixed(1)}<span class="mini ${bandCls(r)}" aria-hidden="true"><span style="width:${clampPct(r.score)}%"></span></span>`}</td>
+        <td class="n">${r.score == null ? "—" : `${r.score.toFixed(1)}`}</td>
         <td class="c">${bandTag(r)}</td>
-        <td class="n hide-sm">${r.hoursSkipped ? `<span class="muted small">not counted</span>` : r.hoursMissing ? `<span class="tag warn">missing</span>` : `${hrs(r.worked)} / ${hrs(r.requiredHours)}<div class="small muted">${pct(r.attendancePct, 1)}</div><span class="mini ${gateCls(r.gate)}" aria-hidden="true"><span style="width:${clampPct(r.attendancePct)}%"></span></span>`}</td>
+        <td class="n hide-sm">${r.hoursSkipped ? `<span class="muted small">not counted</span>` : r.hoursMissing ? `<span class="tag warn">missing</span>` : `${hrs(r.worked)} / ${hrs(r.requiredHours)}<div class="small muted">${pct(r.attendancePct, 1)}</div>`}</td>
         <td class="c hide-sm">${r.hoursMissing ? "—" : gateTag(r.gate)}</td>
         <td class="c hide-sm">${r.ethics.deduction ? `<span class="tag bad">−${r.ethics.deduction}%</span>` : `<span class="muted">0</span>`}</td>
         <td class="n hide-sm">${amd(r.basePaid)}</td>
@@ -656,7 +658,7 @@ function viewHours() {
     const r = E.computePerson(m, S.month, { tasks: [], hours: h.worked === "" || h.worked == null ? undefined : h, incidents: [] }, c);
     const req = E.computePerson(m, S.month, { tasks: [], hours: Object.assign({ worked: 0 }, h), incidents: [] }, c).requiredHours;
     const inp = (f) => `<input type="number" step="0.5" min="0" value="${h[f] === "" || h[f] == null ? "" : esc(h[f])}" data-hours="${esc(m.id)}" data-field="${f}" aria-label="${f} ${esc(m.name)}">`;
-    html += `<tr><td><div class="who">${avatar(m.name)}<div><b>${esc(m.name)}</b>${m.start && m.start > S.month + "-01" ? `<div class="small muted">from ${fmtDate(m.start)}</div>` : ""}</div></div></td><td class="n">${inp("worked")}</td><td class="n">${inp("leave")}</td><td class="n">${inp("sick")}</td><td class="n">${inp("unpaid")}</td><td class="n">${amd(req)} h</td><td class="c">${skip ? `<span class="muted small">not counted</span>` : r.hoursMissing ? `<span class="muted">—</span>` : `${pct(r.attendancePct, 1)} ${gateTag(r.gate)}<span class="mini ${gateCls(r.gate)}" style="margin-inline:auto" aria-hidden="true"><span style="width:${clampPct(r.attendancePct)}%"></span></span>`}</td></tr>`;
+    html += `<tr><td><div class="who">${avatar(m.name)}<div><b>${esc(m.name)}</b>${m.start && m.start > S.month + "-01" ? `<div class="small muted">from ${fmtDate(m.start)}</div>` : ""}</div></div></td><td class="n">${inp("worked")}</td><td class="n">${inp("leave")}</td><td class="n">${inp("sick")}</td><td class="n">${inp("unpaid")}</td><td class="n">${amd(req)} h</td><td class="c">${skip ? `<span class="muted small">not counted</span>` : r.hoursMissing ? `<span class="muted">—</span>` : `${pct(r.attendancePct, 1)} ${gateTag(r.gate)}`}</td></tr>`;
   }
   html += `</tbody></table></div><p class="small muted">Gate: ${c.gates.map((g) => `${g.min}%+ → ${g.gate}`).join(" · ")}. Forgotten scans: a founder corrects the hours here (max 2 per month).</p>`;
   return html;
@@ -1071,7 +1073,7 @@ function viewAnalytics() {
   const span = ms.length === 1 ? monthName(last.month) : `${monthShort(ms[0].month)} – ${monthShort(last.month)}`;
   const vs = prev ? `${MONTHN[+last.month.slice(5) - 1].slice(0, 3)} vs ${MONTHN[+prev.month.slice(5) - 1].slice(0, 3)}` : "";
   const onPct = (x) => (x && x.timed ? x.late[0] / x.timed * 100 : null);
-  const kpi = (k, v, d, sp, extra) => `<div class="card kpi an-kpi"><div class="k">${k}</div><div class="v num">${v}</div><div class="d">${d}</div><div class="kf">${extra || ""}<span class="spacer"></span>${sp}</div></div>`;
+  const kpi = (k, v, d, sp, extra) => `<div class="card kpi an-kpi"><div class="k">${k}</div><div class="v num">${v}</div><div class="d">${d}</div><div class="kf">${extra || ""}</div></div>`;
 
   // --- per-person chart ---
   const METRICS = { bonusPct: ["Bonus %", (r) => r.bonusPct, (v) => Math.round(v) + "%", A.maxPct], score: ["Task score", (r) => r.score, (v) => (+v.toFixed(1)).toString(), 100], total: ["Total pay", (r) => r.total, fmtK, null], attendance: ["Attendance", (r) => r.attendancePct, (v) => Math.round(v) + "%", null] };
@@ -1083,10 +1085,10 @@ function viewAnalytics() {
   const ranked = A.people.filter((p) => p.score != null).sort((a, b) => b.score - a.score);
   const best = (list, f) => list.filter((p) => f(p) != null).sort((a, b) => f(b) - f(a))[0];
   const awards = [
-    ["Top performer", ranked[0], (p) => `Average score ${p.score.toFixed(1)}`, "🏆"],
-    ["Most improved", (() => { const p = best(A.people, (x) => x.gain); return p && p.gain > 0 ? p : null; })(), (p) => `Score up ${p.gain.toFixed(1)} points`, "🚀"],
-    ["Most punctual", best(A.people, (x) => x.onTime), (p) => `${Math.round(p.onTime)}% of tasks on time`, "⏱"],
-    ["Most tasks finished", (() => { const p = best(A.people, (x) => x.tasks); return p && p.tasks > 0 ? p : null; })(), (p) => `${p.tasks} task${p.tasks === 1 ? "" : "s"}`, "✅"],
+    ["Top performer", ranked[0], (p) => `Average score ${p.score.toFixed(1)}`, ICON.trophy],
+    ["Most improved", (() => { const p = best(A.people, (x) => x.gain); return p && p.gain > 0 ? p : null; })(), (p) => `Score up ${p.gain.toFixed(1)} points`, ICON.trend],
+    ["Most punctual", best(A.people, (x) => x.onTime), (p) => `${Math.round(p.onTime)}% of tasks on time`, ICON.hours],
+    ["Most tasks finished", (() => { const p = best(A.people, (x) => x.tasks); return p && p.tasks > 0 ? p : null; })(), (p) => `${p.tasks} task${p.tasks === 1 ? "" : "s"}`, ICON.tasks],
   ].filter((a) => a[1]);
 
   // --- insights in plain words ---
@@ -1126,9 +1128,9 @@ function viewAnalytics() {
     <div class="card pad"><div class="ch-h"><h3>Were tasks on time?</h3>${legend([{ label: "On time", color: "var(--late-0)" }, { label: "1 day late", color: "var(--late-1)" }, { label: "2–3 days", color: "var(--late-2)" }, { label: "4+ days", color: "var(--late-3)" }])}</div>
       ${tot.timed ? chartStack(half, ms, [{ key: 0, label: "On time", color: "var(--late-0)" }, { key: 1, label: "1 working day late", color: "var(--late-1)" }, { key: 2, label: "2–3 days late", color: "var(--late-2)" }, { key: 3, label: "4+ days late", color: "var(--late-3)" }], (x, k) => x.late[k], { percent: true, h: 220, label: "Share of tasks on time or late, by month" }) : `<p class="muted">No tasks with a due date yet.</p>`}</div>
     <div class="card pad"><div class="ch-h"><h3>Accepted first time</h3><span class="small muted">Share of tasks with no rejection or reopen</span></div>
-      ${chartLines(half, ms, [{ id: "q", name: "Accepted first time", color: "var(--c1)", values: ms.map((x) => x.firstTime) }], { max: 100, fmt: (v) => Math.round(v) + "%", area: true, h: 220, label: "Share of tasks accepted first time, by month" })}</div>
+      ${chartLines(half, ms, [{ id: "q", name: "Accepted first time", color: "var(--accent)", values: ms.map((x) => x.firstTime) }], { max: 100, fmt: (v) => Math.round(v) + "%", area: true, h: 220, label: "Share of tasks accepted first time, by month" })}</div>
     <div class="card pad"><div class="ch-h"><h3>Attendance</h3><span class="small muted">Average hours worked vs required</span></div>
-      ${ms.some((x) => x.attendance != null) ? chartLines(half, ms, [{ id: "a", name: "Attendance", color: "var(--c3)", values: ms.map((x) => x.attendance) }], { max: Math.max(120, Math.ceil(Math.max(...ms.map((x) => x.attendance || 0)) / 20) * 20), fmt: (v) => Math.round(v) + "%", area: true, h: 220, marks: [{ v: 100, label: "Full bonus from 100%", below: true }], label: "Average attendance by month" }) : `<p class="muted">No hours counted in these months.</p>`}</div>
+      ${ms.some((x) => x.attendance != null) ? chartLines(half, ms, [{ id: "a", name: "Attendance", color: "var(--accent)", values: ms.map((x) => x.attendance) }], { max: Math.max(120, Math.ceil(Math.max(...ms.map((x) => x.attendance || 0)) / 20) * 20), fmt: (v) => Math.round(v) + "%", area: true, h: 220, marks: [{ v: 100, label: "Full bonus from 100%", below: true }], label: "Average attendance by month" }) : `<p class="muted">No hours counted in these months.</p>`}</div>
     <div class="card pad"><div class="ch-h"><h3>Incidents</h3>${legend([{ label: "Minor", color: "var(--inc-1)" }, { label: "Major", color: "var(--inc-2)" }, { label: "Critical", color: "var(--inc-3)" }])}</div>
       ${tot.incidents ? chartStack(half, ms, [{ key: 0, label: "Minor", color: "var(--inc-1)" }, { key: 1, label: "Major", color: "var(--inc-2)" }, { key: 2, label: "Critical", color: "var(--inc-3)" }], (x, k) => x.incidents[k], { h: 220, int: true, label: "Incidents by month and level" }) : `<div class="quiet-ok"><span aria-hidden="true">✓</span><b>No incidents</b><span class="small muted">Nothing logged in these months.</span></div>`}</div>
     <div class="card pad"><div class="ch-h"><h3>Leaderboard</h3><span class="small muted">Average task score</span></div>
@@ -1136,9 +1138,9 @@ function viewAnalytics() {
     <div class="card pad"><div class="ch-h"><h3>Highlights</h3><span class="small muted">${esc(span)}</span></div>
       ${awards.length ? `<div class="awards">${awards.map(([t, p, f, ico]) => `<div class="award"><span class="aw-i" aria-hidden="true">${ico}</span><div><div class="small muted">${t}</div><b>${esc(p.name)}</b><div class="small">${esc(f(p))}</div></div></div>`).join("")}</div>` : ""}
       <ul class="insights">${ins.map((t) => `<li>${t}</li>`).join("")}</ul></div>
-    <div class="card pad an-wide"><div class="ch-h"><h3>Score map</h3><div class="lgd"><span class="small muted">Lower</span><span class="ramp" aria-hidden="true">${[15, 35, 55, 75, 95].map((v) => `<i style="background:color-mix(in srgb, var(--c1) ${v}%, var(--surface))"></i>`).join("")}</span><span class="small muted">Higher score</span></div></div>
+    <div class="card pad an-wide"><div class="ch-h"><h3>Score map</h3><div class="lgd"><span class="small muted">Lower</span><span class="ramp" aria-hidden="true">${[15, 35, 55, 75, 95].map((v) => `<i style="background:color-mix(in srgb, var(--ink) ${(v * 0.62).toFixed(0)}%, var(--surface))"></i>`).join("")}</span><span class="small muted">Higher score</span></div></div>
       <div class="tablewrap"><table class="heat" style="--n:${heatCols}"><thead><tr><th></th>${ms.map((x) => `<th>${MONTHN[+x.month.slice(5) - 1].slice(0, 3)}<span>${x.month.slice(2, 4)}</span></th>`).join("")}<th class="n">Avg</th></tr></thead><tbody>
-      ${A.people.map((p) => `<tr><th>${esc(p.name)}</th>${p.per.map((r, i) => { if (!r) return `<td class="na"></td>`; if (r.score == null) return `<td class="na" ${tipAttr(p.name + " · " + monthName(ms[i].month), [["Score", "no tasks"], ["Bonus", r.bonusPct + "%"]])}>·</td>`; const k = Math.max(8, Math.min(100, (r.score - 50) * 2)); return `<td style="background:color-mix(in srgb, var(--c1) ${k.toFixed(0)}%, var(--surface))" class="${k > 52 ? "hi" : ""}" ${tipAttr(p.name + " · " + monthName(ms[i].month), [["Score", r.score.toFixed(1)], ["Bonus", r.bonusPct + "%"], ["Tasks", String(r.tasks.length)], ["Total pay", amd(r.total)]])}>${r.score.toFixed(0)}</td>`; }).join("")}<td class="n"><b>${p.score == null ? "—" : p.score.toFixed(1)}</b></td></tr>`).join("")}
+      ${A.people.map((p) => `<tr><th>${esc(p.name)}</th>${p.per.map((r, i) => { if (!r) return `<td class="na"></td>`; if (r.score == null) return `<td class="na" ${tipAttr(p.name + " · " + monthName(ms[i].month), [["Score", "no tasks"], ["Bonus", r.bonusPct + "%"]])}>·</td>`; const k = Math.max(8, Math.min(100, (r.score - 50) * 2)); return `<td style="background:color-mix(in srgb, var(--ink) ${(k * 0.62).toFixed(0)}%, var(--surface))" class="${k > 52 ? "hi" : ""}" ${tipAttr(p.name + " · " + monthName(ms[i].month), [["Score", r.score.toFixed(1)], ["Bonus", r.bonusPct + "%"], ["Tasks", String(r.tasks.length)], ["Total pay", amd(r.total)]])}>${r.score.toFixed(0)}</td>`; }).join("")}<td class="n"><b>${p.score == null ? "—" : p.score.toFixed(1)}</b></td></tr>`).join("")}
       </tbody></table></div></div>
   </div>
   <div class="card tablewrap section"><div class="panel-h"><h3>Summary by employee</h3><span class="tag">${A.people.length}</span><span class="spacer"></span><span class="small muted">${esc(span)}</span></div>

@@ -255,10 +255,10 @@ async function step(name, fn) {
   });
   await step("login: same look as the app, light and dark", async () => {
     const look = () => sp.evaluate(() => { const c = getComputedStyle(document.body), b = getComputedStyle(document.querySelector("#signIn")); return [c.fontFamily.split(",")[0], c.color, b.backgroundColor]; });
-    assert.deepStrictEqual(await look(), ["Inter", "rgb(34, 20, 51)", "rgb(124, 58, 237)"]);
+    assert.deepStrictEqual(await look(), ["Geist", "rgb(23, 23, 23)", "rgb(109, 40, 217)"]);
     await sp.emulateMedia({ colorScheme: "dark" });
     await sp.waitForTimeout(400); // the button's color fades over
-    assert.deepStrictEqual(await look(), ["Inter", "rgb(238, 232, 247)", "rgb(167, 139, 250)"]);
+    assert.deepStrictEqual(await look(), ["Geist", "rgb(237, 237, 237)", "rgb(157, 140, 255)"]);
     await sp.emulateMedia({ colorScheme: "light" });
   });
   await step("login: wrong password → a clear message, still locked", async () => {
