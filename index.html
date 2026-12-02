@@ -536,6 +536,33 @@ table.heat tbody td.n { background: none; min-width: 48px; padding-left: 8px; te
 .quiet-ok { display: grid; place-items: center; gap: 4px; padding: 32px 0; text-align: center; }
 .quiet-ok > span:first-child { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: var(--good-soft); color: var(--good); font-weight: 500; margin-bottom: 8px; }
 
+/* Play each chart when it enters the viewport, with a shared baseline for stacked bars. */
+@keyframes an-card-in { from { opacity: .35; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes an-bar-in { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes an-line-in { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes an-point-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes an-area-in { from { opacity: 0; } to { opacity: .07; } }
+@keyframes an-rank-in { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@media (prefers-reduced-motion: no-preference) {
+  .an-motion.an-revealed { animation: an-card-in .45s var(--ease) var(--an-card-delay, 0ms) backwards; }
+  .an-motion .an-grow { animation: an-bar-in .8s cubic-bezier(.16,1,.3,1) var(--an-delay, 0ms) both paused; }
+  .an-motion .an-draw { stroke-dasharray: 1; animation: an-line-in 1.1s cubic-bezier(.22,.61,.36,1) both paused; }
+  .an-motion .an-point { animation: an-point-in .4s ease-out var(--an-delay, 0ms) both paused; }
+  .an-motion .area { animation: an-area-in .9s ease-out .2s both paused; }
+  .an-motion .lb .bar span { transform-origin: left; animation: an-rank-in .85s cubic-bezier(.16,1,.3,1) both paused; }
+  .an-motion.an-revealed :is(.an-grow, .an-draw, .an-point, .area, .lb .bar span) { animation-play-state: running; }
+  .an-kpi, .an-grid > .card { transition: border-color .2s ease, box-shadow .2s ease; }
+  .an-kpi:hover, .an-grid > .card:hover { border-color: var(--line-2); box-shadow: 0 4px 20px rgb(0 0 0 / .06); }
+  .an-grid .chart .hit { transition: fill .18s ease; }
+  .an-grid .chart .xh { transition: opacity .18s ease; }
+  .an-grid .chart .seg { transition: filter .18s ease; }
+  .an-grid .chart .col:hover .seg { filter: brightness(1.15); }
+}
+@media print {
+  .an-motion, .an-motion * { animation: none !important; }
+  .an-motion .an-draw { stroke-dasharray: none; }
+}
+
 /* ---------- people, history, salary history, tax ---------- */
 .people .userform { border-top: 1px solid var(--line); background: var(--surface-2); border-radius: 0 0 var(--r) var(--r); }
 .people tr.locked td { opacity: .6; }
