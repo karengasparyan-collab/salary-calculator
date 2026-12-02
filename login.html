@@ -5,72 +5,97 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Sign in · Glana Pay</title>
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#3b1a6b">
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)">
 <link rel="icon" id="favicon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-/* Sign-in page. Colors and fonts are the same as index.html (keep the two :root blocks in step). */
+/* Sign-in page. Colors and fonts are the same as index.html (keep the :root blocks in step). */
 :root {
-  --bg: #f5f1fb; --surface: #ffffff; --surface-2: #faf7fe; --surface-3: #efe8fa; --ink: #221433; --muted: #675c79; --line: #e6dcf6; --line-2: #d3c4ee;
-  --brand: #3b1a6b; --brand-ink: #ffffff; --accent: #7c3aed; --accent-ink: #ffffff; --accent-soft: #f1eafd; --accent-text: #6a2bd9;
-  --good: #157a3d; --good-soft: #e6f5ec; --warn: #a55a06; --warn-soft: #fdf2e0; --bad: #b42323; --bad-soft: #fde9e9;
-  --seg-1: #4c2a85; --seg-2: #7c3aed; --seg-3: #d48a0b;
-  --shadow: 0 1px 2px rgba(36,22,51,.05);
-  --shadow-lg: 0 2px 4px rgba(36,22,51,.06), 0 14px 34px rgba(59,26,107,.14);
-  --av-bg: 91%; --av-ink: 34%;
-  --ease: cubic-bezier(.2,.7,.2,1);
-  --font: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --side-w: 244px; --gutter: 32px; --r: 12px; --r-sm: 8px;
+  --bg: #fafafa; --side: #f4f4f5; --surface: #ffffff; --surface-3: #f0f0f2; --ink: #171717; --ink-2: #525252; --muted: #6b6b70; --line: rgba(23,23,23,.08); --line-2: rgba(23,23,23,.14);
+  --accent: #6d28d9; --accent-ink: #ffffff; --accent-text: #5b21b6; --bad: #c42b2b; --bad-soft: #fcedec;
+  --paper: #fdfbf7; --paper-ink: #1f1b16; --paper-2: #5e554a; --paper-line: rgba(31,27,22,.14); --drop: rgba(31,27,22,.12);
+  --shadow-lg: 0 1px 2px rgba(0,0,0,.04), 0 12px 32px rgba(31,27,22,.10);
+  --ease: cubic-bezier(.22,1,.36,1);
+  --font: Geist, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #130f1a; --surface: #1c1626; --surface-2: #231c30; --surface-3: #2c2340; --ink: #eee8f7; --muted: #a99fba; --line: #352a47; --line-2: #4a3c63;
-    --brand: #2b1452; --brand-ink: #f3edff; --accent: #a78bfa; --accent-ink: #160f22; --accent-soft: #2a2140; --accent-text: #c4b5fd;
-    --good: #5bd28b; --good-soft: #15301f; --warn: #f4b54a; --warn-soft: #33260e; --bad: #f58a8a; --bad-soft: #3a1b1d;
-    --seg-1: #8f7fb5; --seg-2: #a78bfa; --seg-3: #f4b54a;
-    --shadow: none; --shadow-lg: 0 14px 34px rgba(0,0,0,.45);
-    --av-bg: 26%; --av-ink: 84%; color-scheme: dark;
+    --bg: #141415; --side: #0f0f10; --surface: #19191b; --surface-3: #232325; --ink: #ededed; --ink-2: #a1a1a6; --muted: #8a8a90; --line: rgba(237,237,237,.08); --line-2: rgba(237,237,237,.14);
+    --accent: #9d8cff; --accent-ink: #141415; --accent-text: #b5a9ff; --bad: #e5484d; --bad-soft: #2c1a1b;
+    --paper: #1c1a18; --paper-ink: #efe9de; --paper-2: #aaa398; --paper-line: rgba(239,233,222,.14); --drop: rgba(0,0,0,.5);
+    --shadow-lg: 0 16px 40px rgba(0,0,0,.5); color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #130f1a; --surface: #1c1626; --surface-2: #231c30; --surface-3: #2c2340; --ink: #eee8f7; --muted: #a99fba; --line: #352a47; --line-2: #4a3c63;
-  --brand: #2b1452; --brand-ink: #f3edff; --accent: #a78bfa; --accent-ink: #160f22; --accent-soft: #2a2140; --accent-text: #c4b5fd;
-  --good: #5bd28b; --good-soft: #15301f; --warn: #f4b54a; --warn-soft: #33260e; --bad: #f58a8a; --bad-soft: #3a1b1d;
-  --seg-1: #8f7fb5; --seg-2: #a78bfa; --seg-3: #f4b54a;
-  --shadow: none; --shadow-lg: 0 14px 34px rgba(0,0,0,.45);
-  --av-bg: 26%; --av-ink: 84%; color-scheme: dark;
+  --bg: #141415; --side: #0f0f10; --surface: #19191b; --surface-3: #232325; --ink: #ededed; --ink-2: #a1a1a6; --muted: #8a8a90; --line: rgba(237,237,237,.08); --line-2: rgba(237,237,237,.14);
+  --accent: #9d8cff; --accent-ink: #141415; --accent-text: #b5a9ff; --bad: #e5484d; --bad-soft: #2c1a1b;
+  --paper: #1c1a18; --paper-ink: #efe9de; --paper-2: #aaa398; --paper-line: rgba(239,233,222,.14); --drop: rgba(0,0,0,.5);
+  --shadow-lg: 0 16px 40px rgba(0,0,0,.5); color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-body { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; color: var(--ink); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; background:
-  radial-gradient(90% 60% at 0% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
-  radial-gradient(80% 50% at 100% 100%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 72%),
-  var(--bg); }
+body { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); color: var(--ink); background: var(--bg); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
 button, input { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.card { width: 100%; max-width: 380px; padding: 28px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); }
-.brand { display: flex; align-items: center; gap: 11px; margin-bottom: 22px; }
-.mark { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: #fff; border: 1px solid var(--line); }
-.mark svg { display: block; width: 30px; height: 30px; }
-.brand-t { display: flex; flex-direction: column; line-height: 1.25; }
-.brand-t b { font-size: 15.5px; font-weight: 700; letter-spacing: -.01em; }
-.brand-t span { color: var(--muted); font-size: 12px; }
-h1 { font-size: 24px; line-height: 1.2; letter-spacing: -.022em; font-weight: 700; margin: 0 0 6px; }
-.sub { color: var(--muted); margin: 0 0 20px; }
-label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
-input[type=password], input[type=text] { width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); font-size: 16px; font-weight: 400; transition: border-color .15s, box-shadow .15s; }
-input[type=password]:focus, input[type=text]:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+
+/* the form */
+.side-form { display: flex; flex-direction: column; padding: 32px 48px; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.mark { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: #fff; box-shadow: inset 0 0 0 1px rgba(23,23,23,.08); }
+.mark svg { display: block; width: 24px; height: 24px; }
+.brand b { font-size: 15px; font-weight: 600; }
+.card { width: 100%; max-width: 360px; margin: auto; padding: 48px 0; }
+h1 { font-size: 32px; line-height: 1.1; letter-spacing: -.02em; font-weight: 500; margin: 0 0 12px; }
+.sub { color: var(--ink-2); margin: 0 0 32px; font-size: 15px; line-height: 1.5; }
+label { display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--ink-2); }
+label + label { margin-top: 16px; }
+input[type=password], input[type=text] { width: 100%; height: 44px; padding: 8px 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 16px; transition: border-color .15s var(--ease), box-shadow .15s var(--ease); }
+input[type=password]:hover, input[type=text]:hover { border-color: color-mix(in srgb, var(--ink) 28%, transparent); }
+input[type=password]:focus, input[type=text]:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
 .err + form input[type=password] { border-color: var(--bad); }
-.btn { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 42px; margin-top: 16px; padding: 8px 14px; border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--accent); color: var(--accent-ink); font-weight: 600; cursor: pointer; transition: background .15s, transform .15s var(--ease); }
+.btn { display: flex; align-items: center; justify-content: center; width: 100%; height: 44px; margin-top: 24px; padding: 8px 16px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-weight: 500; cursor: pointer; box-shadow: inset 0 1px 0 rgba(255,255,255,.14); transition: background-color .15s var(--ease), transform .12s var(--ease); }
 .btn:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
 .btn:active { transform: scale(.98); }
 .btn:disabled { opacity: .6; cursor: default; }
-.err { display: flex; gap: 9px; align-items: flex-start; margin: 0 0 16px; padding: 10px 12px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); border: 1px solid color-mix(in srgb, var(--bad) 25%, transparent); font-weight: 600; }
-.err::before { content: "!"; flex: 0 0 auto; width: 18px; height: 18px; margin-top: 1.5px; border-radius: 50%; background: var(--bad); color: var(--bad-soft); font-size: 12px; line-height: 18px; text-align: center; font-weight: 800; }
-.note { margin: 18px 0 0; color: var(--muted); font-size: 12px; text-align: center; }
-.user { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.err { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 24px; padding: 12px; border-radius: 8px; background: var(--bad-soft); color: var(--bad); border: 1px solid color-mix(in srgb, var(--bad) 22%, transparent); }
+.err::before { content: "!"; flex: 0 0 auto; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; background: var(--bad); color: var(--bad-soft); font-size: 11px; line-height: 16px; text-align: center; font-weight: 600; }
+.note { margin: 24px 0 0; color: var(--muted); font-size: 13px; }
+.foot { color: var(--muted); font-size: 12px; }
+
+/* the moment: a payslip stub with the worked example from the pay rules */
+.side-art { position: relative; display: grid; place-items: center; padding: 48px; background: var(--side); border-left: 1px solid var(--line); overflow: hidden; }
+.stub { position: relative; width: 100%; max-width: 420px; padding: 32px 32px 28px 44px; background: var(--paper); color: var(--paper-ink); border-radius: 4px 12px 12px 4px;
+  -webkit-mask: radial-gradient(circle at 0 10px, transparent 4.5px, #000 5px) 0 0 / 100% 20px repeat-y; mask: radial-gradient(circle at 0 10px, transparent 4.5px, #000 5px) 0 0 / 100% 20px repeat-y; }
+.stub-wrap { width: 100%; max-width: 420px; transform: rotate(-1.5deg); filter: drop-shadow(0 1px 1px rgba(0,0,0,.05)) drop-shadow(0 12px 24px var(--drop)); }
+.stub::before { content: ""; position: absolute; left: 20px; top: 16px; bottom: 16px; border-left: 1px dashed var(--paper-line); }
+.stub-h { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-bottom: 16px; margin-bottom: 8px; border-bottom: 1px solid var(--paper-line); }
+.stub-h b { font-size: 15px; font-weight: 500; }
+.stub-h span { color: var(--paper-2); font: 12px var(--mono); }
+.stub dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; margin: 0; }
+.stub dt, .stub dd { margin: 0; padding: 8px 0; font-size: 13px; line-height: 20px; }
+.stub dt { color: var(--paper-2); }
+.stub dt i { font-style: normal; color: var(--paper-ink); }
+.stub dd { font: 13px/20px var(--mono); text-align: right; white-space: nowrap; }
+.stub .rule { grid-column: 1 / -1; height: 0; margin: 8px 0; border-top: 1px dashed var(--paper-line); }
+.stub .calc { grid-column: 1 / -1; padding: 0 0 8px; color: var(--paper-2); font: 12px var(--mono); }
+.stub .total dt { color: var(--paper-ink); font-size: 15px; font-weight: 500; padding-top: 12px; }
+.stub .total dt, .stub .total dd { align-self: baseline; }
+.stub .total dd { color: var(--accent-text); font-size: 20px; line-height: 28px; font-weight: 500; padding-top: 8px; }
+.stub .total { display: contents; }
+.stub-f { margin: 16px 0 0; color: var(--paper-2); font-size: 12px; }
+
+@media (max-width: 900px) {
+  body { grid-template-columns: minmax(0, 1fr); }
+  .side-art { display: none; }
+  .side-form { padding: 24px 16px; }
+  .card { padding: 48px 0 32px; }
+  h1 { font-size: 28px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
@@ -83,18 +108,37 @@ input[type=password]:focus, input[type=text]:focus { outline: 0; border-color: v
   l.href = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 -60 720 720"><rect x="-60" y="-60" width="720" height="720" rx="160" fill="#fff"/>' + m.innerHTML + "</svg>");
 })();
 </script>
-<main class="card">
-  <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 600 600"><use href="#glana-mark"/></svg></span><div class="brand-t"><b>Glana Pay</b><span>Base + bonus pay</span></div></div>
-  <h1>Sign in</h1>
-  <p class="sub">Enter your login and password to open the pay calculator.</p>
-  <!--ERROR-->
-  <form method="post" action="/login" id="loginForm">
-    <label>Login<input type="text" name="username" id="username" value="__USER__" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32"></label>
-    <label style="margin-top:12px">Password<input type="password" name="password" id="password" autocomplete="current-password" required autofocus></label>
-    <button class="btn" type="submit" id="signIn">Sign in</button>
-  </form>
-  <p class="note">Salaries are confidential. You stay signed in on this device for 7 days.</p>
-</main>
+<section class="side-form">
+  <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 600 600"><use href="#glana-mark"/></svg></span><b>Glana Pay</b></div>
+  <main class="card">
+    <h1>Sign in</h1>
+    <p class="sub">Monthly pay for the Glana team: 80% of salary as base, plus a bonus from Jira tasks, office hours and conduct.</p>
+    <!--ERROR-->
+    <form method="post" action="/login" id="loginForm">
+      <label>Login<input type="text" name="username" id="username" value="__USER__" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32"></label>
+      <label>Password<input type="password" name="password" id="password" autocomplete="current-password" required autofocus></label>
+      <button class="btn" type="submit" id="signIn">Sign in</button>
+    </form>
+    <p class="note">Salaries are confidential. You stay signed in on this device for 7 days.</p>
+  </main>
+  <p class="foot">Internal payroll tool · Amounts in AMD</p>
+</section>
+<aside class="side-art" aria-label="How pay is worked out, with the example from the pay rules">
+  <div class="stub-wrap"><div class="stub">
+    <div class="stub-h"><b>Payslip</b><span>Worked example</span></div>
+    <dl>
+      <dt>Current salary</dt><dd>900,000</dd>
+      <dt>Base, 80% of salary</dt><dd>720,000</dd>
+      <dt>Task score <i>86.9</i></dt><dd>bonus 35%</dd>
+      <dt>Hours <i>162.5 of 160</i></dt><dd>gate 1.0</dd>
+      <dt>Incidents <i>1 major, 1 minor</i></dt><dd>−60%</dd>
+      <div class="rule"></div>
+      <dt>Bonus</dt><dd>100,800</dd>
+      <div class="calc">720,000 × 35% × 1.0 × (1 − 60%)</div>
+      <div class="total"><dt>Total pay</dt><dd>820,800 AMD</dd></div>
+    </dl>
+  </div></div>
+</aside>
 <script>
 document.getElementById("loginForm").addEventListener("submit", function () { var b = document.getElementById("signIn"); b.disabled = true; b.textContent = "Signing in…"; });
 </script>
