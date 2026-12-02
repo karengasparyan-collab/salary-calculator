@@ -1005,11 +1005,11 @@ function chartStack(w, months, parts, value, opts) {
       const v = value(x, p.key), share = opts.percent ? (tot ? v / tot * 100 : 0) : v;
       const hh = Math.max(1, (share / max) * f.ih - (k < live.length - 1 ? 2 : 0));
       y -= (share / max) * f.ih;
-      segs.push(`<path class="seg an-grow" style="fill:${p.color};animation-delay:${i * 28}ms" d="${barPath((f.sx(i) - bw / 2).toFixed(1), (y + (k < live.length - 1 ? 2 : 0)).toFixed(1), bw.toFixed(1), hh.toFixed(1), k === live.length - 1)}"/>`);
+      segs.push(`<path class="seg" style="fill:${p.color}" d="${barPath((f.sx(i) - bw / 2).toFixed(1), (y + (k < live.length - 1 ? 2 : 0)).toFixed(1), bw.toFixed(1), hh.toFixed(1), k === live.length - 1)}"/>`);
     });
     const rows = parts.slice().reverse().map((p) => [p.label, opts.percent ? `${value(x, p.key) || 0} (${tot ? Math.round((value(x, p.key) || 0) / tot * 100) : 0}%)` : amd(value(x, p.key) || 0), p.color]);
     rows.push(["Total", opts.percent ? String(tot) : amd(tot)]);
-    g += `<g class="col" ${tipAttr(monthName(x.month) + (x.shadow && opts.shadowNote ? " · shadow month" : ""), rows)}><rect class="hit" x="${(f.sx(i) - f.band / 2).toFixed(1)}" y="${f.pad.t}" width="${f.band.toFixed(1)}" height="${f.ih}"/>${segs.join("")}${opts.topLabel && f.band >= 44 && tot ? `<text class="val" x="${f.sx(i).toFixed(1)}" y="${(y - 6).toFixed(1)}" text-anchor="middle">${esc(fmtK(tot))}</text>` : ""}</g>`;
+    g += `<g class="col" ${tipAttr(monthName(x.month) + (x.shadow && opts.shadowNote ? " · shadow month" : ""), rows)}><rect class="hit" x="${(f.sx(i) - f.band / 2).toFixed(1)}" y="${f.pad.t}" width="${f.band.toFixed(1)}" height="${f.ih}"/><g class="an-grow" style="transform-origin:0 ${f.bottom}px;--an-delay:${i * 45}ms">${segs.join("")}</g>${opts.topLabel && f.band >= 44 && tot ? `<text class="val an-point" style="--an-delay:${220 + i * 45}ms" x="${f.sx(i).toFixed(1)}" y="${(y - 6).toFixed(1)}" text-anchor="middle">${esc(fmtK(tot))}</text>` : ""}</g>`;
   });
   return `<svg class="chart" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(opts.label || "Chart")}">${g}</svg>`;
 }
@@ -1030,7 +1030,7 @@ function chartLines(w, months, series, opts) {
       if (v == null) { pen = false; return; }
       const x = f.sx(i).toFixed(1), y = f.sy(Math.min(v, max)).toFixed(1);
       d += (pen ? "L" : "M") + x + "," + y; pen = true; last = { x: +x, y: +y };
-      dots += `<circle class="dot" cx="${x}" cy="${y}" r="${months.length > 16 ? 2.5 : 4}" style="fill:${s.color}"/>`;
+      dots += `<circle class="dot an-point" cx="${x}" cy="${y}" r="${months.length > 16 ? 2.5 : 4}" style="fill:${s.color};--an-delay:${160 + i * 45}ms"/>`;
     });
     if (opts.area && series.length === 1 && last) { const first = s.values.findIndex((v) => v != null); g += `<path class="area" style="fill:${s.color}" d="${d}L${last.x},${f.bottom}L${f.sx(first).toFixed(1)},${f.bottom}Z"/>`; }
     g += `<g class="ser${dim ? " dim" : ""}"><path class="line an-draw" pathLength="1" style="stroke:${s.color}" d="${d}"/>${dots}</g>`;
@@ -2060,4 +2060,45 @@ window.__glana = { S, results, E, findIssues, analyticsData };
     mark();
   }
   lastKey = key(); placeInd();
+})();
+
+
+/* Analytics motion is presentation-only; completed charts do not replay on background renders. */
+(function () {
+  const view = document.getElementById("view");
+  if (!view || !window.IntersectionObserver || !window.MutationObserver) return;
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const seen = new Map();
+  let observer;
+
+  function prepare() {
+    if (observer) observer.disconnect();
+    const cards = [...view.querySelectorAll(".an-kpi, .an-grid > .card")];
+    if (!cards.length) { seen.clear(); return; }
+    cards.forEach((card) => card.classList.remove("an-motion", "an-revealed"));
+    if (motion.matches) return;
+    const signatures = new Map();
+    observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const card = entry.target, item = signatures.get(card);
+        card.classList.add("an-revealed");
+        seen.set(item.index, item.signature);
+        observer.unobserve(card);
+      }
+    }, { threshold: 0.08 });
+    cards.forEach((card, index) => {
+      const chart = card.querySelector("svg.chart");
+      // A legend highlight changes opacity only, so it should not restart the chart.
+      const signature = chart ? chart.outerHTML.replace(/\bdim\b/g, "").replace(/\s+"/g, '"') : card.innerHTML;
+      if (seen.get(index) === signature) return;
+      signatures.set(card, { index, signature });
+      card.style.setProperty("--an-card-delay", card.classList.contains("an-kpi") ? `${index * 45}ms` : "0ms");
+      card.classList.add("an-motion");
+      observer.observe(card);
+    });
+  }
+  new MutationObserver(prepare).observe(view, { childList: true });
+  motion.addEventListener("change", prepare);
+  prepare();
 })();
