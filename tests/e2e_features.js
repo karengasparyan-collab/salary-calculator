@@ -46,6 +46,8 @@ async function step(name, fn) { try { await fn(); pass++; console.log("ok   " + 
     assert.match(await page.innerText(".insights"), /next month's payroll will be about/);
   });
   await step("analytics: hover shows the exact numbers; measure and highlight switch", async () => {
+    // let the charts finish growing in: Playwright scrolls to a moving target, and a scroll hides the tooltip
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
     await page.hover("svg.chart >> nth=0 >> .col >> nth=3");
     await page.waitForSelector(".tipbox.on");
     assert.match(await page.innerText(".tipbox"), /April 2026[\s\S]*Extra[\s\S]*60,000[\s\S]*Total/);
@@ -70,7 +72,7 @@ async function step(name, fn) { try { await fn(); pass++; console.log("ok   " + 
     await add("Accountant", "books", "books-password", "view", ["payroll", "analytics"]);
     assert.strictEqual(await page.locator(".people tbody tr").count(), 3);
   });
-  let sona, books;
+  let sona, books, sonaMonth; // the month the app opens on (the current one), so this test does not go stale
   await step("an account without pay pages: only its pages, and no salary reaches the browser", async () => {
     sona = await open({ viewport: { width: 1280, height: 800 } }, "sona", "sona-password");
     assert.strictEqual(await tabsOf(sona), "hours,incidents,settings,karen");
@@ -81,7 +83,8 @@ async function step(name, fn) { try { await fn(); pass++; console.log("ok   " + 
     await tab(sona, "hours");
     const input = sona.locator("[data-hours][data-field=worked] >> nth=0"); await input.fill("171"); await input.blur();
     await sona.waitForFunction(() => document.getElementById("saveState").textContent.trim() === "Saved");
-    assert.strictEqual((await store.get("months/2026-10")).hours.ani.worked, 171);
+    sonaMonth = await sona.evaluate(() => window.__glana.S.month);
+    assert.strictEqual((await store.get("months/" + sonaMonth)).hours.ani.worked, 171);
   });
   await step("a view-only account sees pay but can change nothing", async () => {
     books = await open({ viewport: { width: 1280, height: 800 } }, "books", "books-password");
@@ -127,7 +130,7 @@ async function step(name, fn) { try { await fn(); pass++; console.log("ok   " + 
   await step("history: who changed what, in plain words; filter by person", async () => {
     await tab(page, "history"); await page.waitForSelector(".hist li");
     const text = await page.innerText("#view");
-    for (const re of [/Owner created the account of Sona Manukyan \(sona\)/, /Owner locked the account of Sona Manukyan/, /Owner changed Ani Petrosyan/, /salary 900,000 → 1,000,000/, /Owner changed the settings/, /tax: enabled no → yes/, /Sona Manukyan changed \(October 2026\)/, /Ani Petrosyan: hours worked \d+ → 171/, /Accountant signed in/]) assert.match(text, re);
+    for (const re of [/Owner created the account of Sona Manukyan \(sona\)/, /Owner locked the account of Sona Manukyan/, /Owner changed Ani Petrosyan/, /salary 900,000 → 1,000,000/, /Owner changed the settings/, /tax: enabled no → yes/, new RegExp(`Sona Manukyan changed \\(${new Date(sonaMonth + "-15").toLocaleString("en-US", { month: "long", year: "numeric" })}\\)`), /Ani Petrosyan: hours worked (\d+|—) → 171/, /Accountant signed in/]) assert.match(text, re);
     assert.ok(!/sona-password|books-password/.test(text));
     await page.selectOption('[data-hist="who"]', "Sona Manukyan");
     assert.ok((await page.$$eval(".hist li .hb b:first-child", (x) => x.map((e) => e.textContent))).every((n) => n === "Sona Manukyan"));
