@@ -152,6 +152,22 @@ async function step(name, fn) { try { await fn(); pass++; console.log("ok   " + 
     await q.waitForTimeout(400); assert.ok(!/Payday/.test(await q.innerText("#banners")));
     await p.close(); await q.close();
   });
+  await step("hours: mark a day as did not show up, with no hours logged; pay drops one working day; undo", async () => {
+    await page.bringToFront(); await tab(page, "hours");
+    const { month, day, id } = await page.evaluate(() => { const g = window.__glana, E = window.PayEngine, hol = E.holidaySet(E.DEFAULT_SETTINGS.holidays); let d = g.S.month + "-01"; while (!E.isWorkingDay(d, hol)) d = d.slice(0, 8) + String(+d.slice(8) + 1).padStart(2, "0"); return { month: g.S.month, day: d, id: document.querySelector("[data-noshow]").dataset.noshow }; });
+    const before = await page.evaluate((i) => window.__glana.results().find((r) => r.memberId === i), id);
+    await page.fill(`[data-noshow="${id}"]`, day); await page.click(`[data-action="noshow-add"][data-id="${id}"]`);
+    await toastIs(page, /did not show up on/);
+    await page.waitForSelector(".chip.noshow");
+    assert.deepStrictEqual((await store.get("months/" + month)).hours[id].noShow, [day]);
+    const after = await page.evaluate((i) => window.__glana.results().find((r) => r.memberId === i), id);
+    assert.strictEqual(after.noShowDays, 1); assert.strictEqual(after.paidDays, before.paidDays - 1);
+    assert.strictEqual(after.noShowDeduction, Math.round(after.salary / after.monthDays));
+    assert.match(await page.innerText(".noshow-cell >> nth=0"), /−[\d,]+/);
+    await page.click('[data-action="noshow-del"]');
+    await page.waitForFunction(() => !document.querySelector(".chip.noshow"));
+    assert.deepStrictEqual((await store.get("months/" + month)).hours[id].noShow, []);
+  });
   await step("phone, dark: analytics fits the screen", async () => {
     const ph = await open({ viewport: { width: 390, height: 844 }, colorScheme: "dark" }, "", "pw-123456");
     await tab(ph, "analytics"); await ph.waitForSelector("svg.chart");

@@ -177,6 +177,24 @@ t("skip hours: gate 1 without hours", () => {
   const q = E.computePerson(aniMember, "2026-11", { tasks: parsed.tasks, incidents: anIncidents, skipHours: true }, cfg);
   assert.strictEqual(q.gate, 1); assert.strictEqual(q.hoursMissing, false); assert.strictEqual(q.total, 820800);
 });
+t("did not show up: one working day's salary per day, even with no hours", () => {
+  const m = { id: "x", name: "X", salary: 1100000 };
+  // Dec 2026: 22 working days. Weekend (Dec 5), holiday (Dec 31), other month and duplicates are ignored.
+  const q = E.computePerson(m, "2026-12", { tasks: [], hours: { noShow: ["2026-12-03", "2026-12-04", "2026-12-04", "2026-12-05", "2026-12-31", "2026-11-30"] }, incidents: [] }, cfg);
+  assert.deepStrictEqual(q.noShow, ["2026-12-03", "2026-12-04"]);
+  assert.strictEqual(q.noShowDays, 2);
+  assert.strictEqual(q.paidDays, 20);
+  assert.strictEqual(q.noShowDeduction, 100000); // 1,100,000 / 22 × 2
+  assert.strictEqual(q.currentPaid, 1000000);    // shadow month: salary − 2 days
+  assert.ok(q.hoursMissing);
+  assert.ok(q.warnings.some((w) => /Did not show up 2 days: −100,000/.test(w)));
+  const n = E.computePerson(m, "2026-12", { tasks: [], hours: { worked: 176 }, incidents: [] }, cfg);
+  assert.strictEqual(n.noShowDays, 0); assert.strictEqual(n.noShowDeduction, 0); assert.strictEqual(n.currentPaid, 1100000);
+});
+t("did not show up: before start date is ignored", () => {
+  const q = E.computePerson({ id: "x", name: "X", salary: 1100000, start: "2026-12-10" }, "2026-12", { tasks: [], hours: { noShow: ["2026-12-03", "2026-12-14"] }, incidents: [] }, cfg);
+  assert.deepStrictEqual(q.noShow, ["2026-12-14"]);
+});
 t("skip hours: unpaid days still prorate", () => {
   const q = E.computePerson({ id: "x", name: "X", salary: 1100000 }, "2026-12", { tasks: [], hours: { unpaid: 2 }, incidents: [], skipHours: true }, cfg);
   assert.strictEqual(q.basePaid, 800000); assert.strictEqual(q.gate, 1);
