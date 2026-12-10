@@ -366,10 +366,16 @@
     const unpaid = h ? num(h.unpaid) : 0;
     const leave = h ? num(h.leave) : 0;
     const sick = h ? num(h.sick) : 0;
-    const paidDays = Math.max(0, employedDays - unpaid);
+    // Days marked "did not show up" (dates, set by hand even with no hours logged). Each one is an unpaid day:
+    // pay drops by 1 / working days of the month, so a no-show costs exactly one working day's salary.
+    const noShow = [...new Set((h && Array.isArray(h.noShow) ? h.noShow : []).filter((d) => typeof d === "string" && d >= from && d <= to && isWorkingDay(d, hol)))].sort();
+    const noShowDays = noShow.length;
+    const paidDays = Math.max(0, employedDays - unpaid - noShowDays);
     const prorate = monthDays ? paidDays / monthDays : 0;
     const basePaid = Math.round(base * prorate);
-    if (employedDays < monthDays || unpaid > 0) warnings.push(`Prorated: ${paidDays} of ${monthDays} working days paid`);
+    if (employedDays < monthDays || unpaid > 0 || noShowDays > 0) warnings.push(`Prorated: ${paidDays} of ${monthDays} working days paid`);
+    const noShowDeduction = monthDays ? Math.round(salary * noShowDays / monthDays) : 0;
+    if (noShowDays) warnings.push(`Did not show up ${noShowDays} day${noShowDays === 1 ? "" : "s"}: −${String(noShowDeduction).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} (salary ÷ ${monthDays} working days × ${noShowDays})`);
 
     // --- attendance ---
     const requiredDays = Math.max(0, paidDays - leave - sick);
@@ -421,7 +427,7 @@
     return {
       memberId: member.id, name: member.name, month,
       salary, base, basePaid, prorate, monthDays, employedDays, paidDays,
-      requiredDays, requiredHours, worked, leave, sick, unpaid, attendancePct, gate, hoursMissing, hoursSkipped,
+      requiredDays, requiredHours, worked, leave, sick, unpaid, noShow, noShowDays, noShowDeduction, attendancePct, gate, hoursMissing, hoursSkipped,
       tasks: inMonth, tasksUsed: used.length, poolCount: pool.length, scoreBasis, score, band, bonusPct,
       ethics, bonus, extra, extraNote, total, shadow, currentPaid, diff: total - currentPaid, tax,
       warnings: warnings.concat(ethics.flags),
@@ -537,7 +543,7 @@
 
   const api = {
     DEFAULT_SETTINGS, parseCSV, toCSV, parseDateTime, parseDate, workingDaysLate, workingDaysBetween, workingDaysInMonth,
-    isWorkingDay, holidaySet, monthAdd, monthOf, mapColumns, parseJiraExport, timingPoints, qualityPoints, scoreTask,
+    isWorkingDay, holidaySet, daysInMonth, monthAdd, monthOf, mapColumns, parseJiraExport, timingPoints, qualityPoints, scoreTask,
     bandFor, gateFor, ethicsFor, taskFromJiraApi, jiraJql, jiraRanges, splitRange, JIRA_FIELDS, computePerson, unmatchedAssignees, parseHoursFile, hoursValue, round1, norm, countable, salaryFor, netPay,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

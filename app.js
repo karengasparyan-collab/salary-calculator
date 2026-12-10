@@ -518,7 +518,7 @@ function slipHTML(r, standalone) {
   <div class="slip-body">
     <div class="steps">
       <div class="step ${bandCls(r) || "mid"}"><div class="k">1 · Task score</div><div class="v num">${r.score == null ? "—" : r.score.toFixed(1)} → ${r.bonusPct}%</div><div class="small muted">${esc(r.band ? r.band.label + " · " : "")}${esc(basis)}</div></div>
-      <div class="step ${r.hoursSkipped ? "mid" : r.hoursMissing ? "warn" : gateCls(r.gate)}"><div class="k">2 · Attendance gate</div><div class="v num">${r.hoursMissing ? "hours missing" : (r.gate === 1 ? "1.0" : r.gate)}</div><div class="small muted">${r.hoursSkipped ? "Working hours not counted this month" : r.hoursMissing ? "Enter hours to calculate" : `${hrs(r.worked)} of ${hrs(r.requiredHours)} h (${pct(r.attendancePct, 1)})`}<br>${r.requiredDays} days × ${c.hoursPerDay} h${r.leave ? ` · ${r.leave} leave` : ""}${r.sick ? ` · ${r.sick} sick` : ""}${r.unpaid ? ` · ${r.unpaid} unpaid` : ""}</div></div>
+      <div class="step ${r.hoursSkipped ? "mid" : r.hoursMissing ? "warn" : gateCls(r.gate)}"><div class="k">2 · Attendance gate</div><div class="v num">${r.hoursMissing ? "hours missing" : (r.gate === 1 ? "1.0" : r.gate)}</div><div class="small muted">${r.hoursSkipped ? "Working hours not counted this month" : r.hoursMissing ? "Enter hours to calculate" : `${hrs(r.worked)} of ${hrs(r.requiredHours)} h (${pct(r.attendancePct, 1)})`}<br>${r.requiredDays} days × ${c.hoursPerDay} h${r.leave ? ` · ${r.leave} leave` : ""}${r.sick ? ` · ${r.sick} sick` : ""}${r.unpaid ? ` · ${r.unpaid} unpaid` : ""}${r.noShowDays ? ` · <b>${r.noShowDays} did not show up</b> (−${amd(r.noShowDeduction)})` : ""}</div></div>
       <div class="step ${r.ethics.deduction ? "bad" : "good"}"><div class="k">3 · Ethics deduction</div><div class="v num">${r.ethics.deduction}%</div><div class="small muted">${r.ethics.minors} minor · ${r.ethics.majors} major · ${r.ethics.criticals} critical</div></div>
     </div>
     <div class="eqn">
@@ -531,7 +531,7 @@ function slipHTML(r, standalone) {
     <table class="receipt">
       <tbody>
         <tr><td>Current salary</td><td class="n">${amd(r.salary)}</td></tr>
-        <tr><td>Base salary (${c.basePct}%)${r.prorate < 1 ? ` × ${r.paidDays}/${r.monthDays} days` : ""}</td><td class="n">${amd(r.basePaid)}</td></tr>
+        <tr><td>Base salary (${c.basePct}%)${r.prorate < 1 ? ` × ${r.paidDays}/${r.monthDays} days` : ""}${r.noShowDays ? ` <span class="small bad-t">· did not show up ${r.noShow.map(fmtDate).join(", ")}</span>` : ""}</td><td class="n">${amd(r.basePaid)}</td></tr>
         <tr><td>Bonus = ${amd(r.basePaid)} × ${r.bonusPct}% × ${r.hoursMissing ? 0 : r.gate} × (1 − ${r.ethics.deduction}%)</td><td class="n">${amd(r.bonus)}</td></tr>
         ${r.extra ? `<tr><td>Extra from founders${r.extraNote ? `: ${esc(r.extraNote)}` : ""}</td><td class="n pos">+${amd(r.extra)}</td></tr>` : ""}
       </tbody>
@@ -633,13 +633,33 @@ function columnCheck(p, isPreview) {
 }
 
 // ----- hours -----
+/** "Did not show up" days for one person: the dates as chips (click × to undo) and a date box to mark another. */
+function noShowCell(m, h, r) {
+  const from = S.month + "-01", to = S.month + "-" + String(E.daysInMonth(S.month)).padStart(2, "0");
+  const days = (Array.isArray(h.noShow) ? h.noShow : []).slice().sort();
+  const chips = days.map((d) => `<span class="chip noshow">${esc(fmtDate(d))}<button class="btn ghost" data-action="noshow-del" data-id="${esc(m.id)}" data-date="${esc(d)}" title="Undo" aria-label="Undo did not show up on ${esc(fmtDate(d))} for ${esc(m.name)}">✕</button></span>`).join("");
+  const cost = r.noShowDays ? `<div class="small bad-t">−${amd(r.noShowDeduction)}</div>` : "";
+  return `<div class="noshow-cell">${days.length ? `<div class="chips">${chips}</div>${cost}` : ""}<div class="row noshow-add"><input type="date" min="${from}" max="${to}" data-noshow="${esc(m.id)}" aria-label="Day ${esc(m.name)} did not show up"><button class="btn" data-action="noshow-add" data-id="${esc(m.id)}" title="Mark ${esc(m.name)} as did not show up on that day">Mark</button></div></div>`;
+}
+async function setNoShow(id, date, on) {
+  if (!date) return;
+  const hol = E.holidaySet(cfg().holidays);
+  if (on && (date.slice(0, 7) !== S.month)) return toast(`Pick a day in ${monthName(S.month)}.`);
+  if (on && !E.isWorkingDay(date, hol)) return toast("That day is a weekend or public holiday.");
+  const cur = (hoursFor(id) || {}).noShow;
+  const list = new Set(Array.isArray(cur) ? cur : []);
+  if (on) list.add(date); else list.delete(date);
+  const m = S.team.find((x) => x.id === id);
+  await write(async () => { await ensureMonthDoc(); await S.db.doc("months/" + S.month).update({ hours: { [id]: { noShow: [...list].sort() } } }); },
+    on ? `${m ? m.name : "Marked"}: did not show up on ${fmtDate(date)}` : "No-show removed");
+}
 function viewHours() {
   const team = activeTeam(); const c = cfg();
   if (!team.length) return emptyState("No one on the team yet", "Add employees first.", "team", "Go to Team");
   const hol = E.holidaySet(c.holidays);
   const wd = E.workingDaysInMonth(S.month, hol);
   const hp = S.hoursPreview;
-  let html = `<h2>Hours · ${esc(monthName(S.month))}</h2><p class="sub">${wd} working days (weekends and public holidays removed) × ${c.hoursPerDay} h. Leave, sick and unpaid days lower the required hours.</p>`;
+  let html = `<h2>Hours · ${esc(monthName(S.month))}</h2><p class="sub">${wd} working days (weekends and public holidays removed) × ${c.hoursPerDay} h. Leave, sick and unpaid days lower the required hours. Mark a day as <b>did not show up</b> to dock one day's pay (salary ÷ ${wd}), even with no hours logged.</p>`;
   const skip = !!S.monthDoc.skipHours;
   html += `<div class="card pad" style="margin-bottom:12px"><label class="row" style="cursor:pointer;gap:10px"><input type="checkbox" data-action="skip-hours" ${skip ? "checked" : ""}><span><b>Don't count working hours this month</b><br><span class="small muted">Use until the face scanner is installed. Attendance gate = 1.0 for everyone; leave and unpaid days still apply to pay.</span></span></label></div>`;
   html += `<div class="drop card ${skip ? "hide" : ""}" data-drop="hours"><span class="drop-ico" aria-hidden="true">${ICON.upload}</span><p style="margin:0 0 10px"><b>Import the face-scan export</b> (CSV): total hours per person, daily in/out, or one row per scan.</p><label class="btn">Choose file<input type="file" accept=".csv,text/csv" data-file="hours" hidden></label></div>`;
@@ -652,13 +672,13 @@ function viewHours() {
       <div class="row" style="margin-top:10px"><button class="btn primary" data-action="hours-apply" ${rows.some((x) => x.m) ? "" : "disabled"}>Apply ${rows.filter((x) => x.m).length} matched</button><button class="btn ghost" data-action="hours-cancel">Cancel</button></div></div>`;
     }
   }
-  html += `<div class="card tablewrap section"><div class="panel-h"><h3>Hours by employee</h3><span class="tag">${team.length}</span><span class="spacer"></span><span class="small muted">Saved as you go</span></div><table><thead><tr><th>Employee</th><th class="n">Worked hours</th><th class="n">Leave days</th><th class="n">Sick days</th><th class="n">Unpaid days</th><th class="n">Required</th><th class="c">Result</th></tr></thead><tbody>`;
+  html += `<div class="card tablewrap section"><div class="panel-h"><h3>Hours by employee</h3><span class="tag">${team.length}</span><span class="spacer"></span><span class="small muted">Saved as you go</span></div><table><thead><tr><th>Employee</th><th class="n">Worked hours</th><th class="n">Leave days</th><th class="n">Sick days</th><th class="n">Unpaid days</th><th>Did not show up</th><th class="n">Required</th><th class="c">Result</th></tr></thead><tbody>`;
   for (const m of team) {
     const h = hoursFor(m.id) || {};
     const r = E.computePerson(m, S.month, { tasks: [], hours: h.worked === "" || h.worked == null ? undefined : h, incidents: [] }, c);
-    const req = E.computePerson(m, S.month, { tasks: [], hours: Object.assign({ worked: 0 }, h), incidents: [] }, c).requiredHours;
+    const full = E.computePerson(m, S.month, { tasks: [], hours: Object.assign({ worked: 0 }, h), incidents: [] }, c), req = full.requiredHours;
     const inp = (f) => `<input type="number" step="0.5" min="0" value="${h[f] === "" || h[f] == null ? "" : esc(h[f])}" data-hours="${esc(m.id)}" data-field="${f}" aria-label="${f} ${esc(m.name)}">`;
-    html += `<tr><td><div class="who">${avatar(m.name)}<div><b>${esc(m.name)}</b>${m.start && m.start > S.month + "-01" ? `<div class="small muted">from ${fmtDate(m.start)}</div>` : ""}</div></div></td><td class="n">${inp("worked")}</td><td class="n">${inp("leave")}</td><td class="n">${inp("sick")}</td><td class="n">${inp("unpaid")}</td><td class="n">${amd(req)} h</td><td class="c">${skip ? `<span class="muted small">not counted</span>` : r.hoursMissing ? `<span class="muted">—</span>` : `${pct(r.attendancePct, 1)} ${gateTag(r.gate)}`}</td></tr>`;
+    html += `<tr><td><div class="who">${avatar(m.name)}<div><b>${esc(m.name)}</b>${m.start && m.start > S.month + "-01" ? `<div class="small muted">from ${fmtDate(m.start)}</div>` : ""}</div></div></td><td class="n">${inp("worked")}</td><td class="n">${inp("leave")}</td><td class="n">${inp("sick")}</td><td class="n">${inp("unpaid")}</td><td>${noShowCell(m, h, full)}</td><td class="n">${amd(req)} h</td><td class="c">${skip ? `<span class="muted small">not counted</span>` : r.hoursMissing ? `<span class="muted">—</span>` : `${pct(r.attendancePct, 1)} ${gateTag(r.gate)}`}</td></tr>`;
   }
   html += `</tbody></table></div><p class="small muted">Gate: ${c.gates.map((g) => `${g.min}%+ → ${g.gate}`).join(" · ")}. Forgotten scans: a founder corrects the hours here (max 2 per month).</p>`;
   return html;
@@ -1180,7 +1200,7 @@ async function loadHistory() {
   try { S.history = { entries: (await apiCall("GET", "api/history?limit=500")).entries }; } catch (e) { S.history = { entries: [], error: e.message }; }
   S.histLoading = false; if (S.tab === "history") render();
 }
-const FIELD = { salary: "salary", name: "name", jiraName: "Jira name", scanName: "face-scan name", role: "role", start: "start date", end: "end date", salaryHistory: "salary history", basePct: "base salary %", hoursPerDay: "hours per day", minTasks: "minimum tasks", poolMonths: "months pooled", defaultBonusPct: "default bonus %", holidays: "public holidays", bands: "score → bonus table", gates: "attendance gates", shadowMonths: "shadow months", issueTypes: "issue types", excludeLabel: "skipped label", jiraProjects: "Jira projects", worked: "hours worked", leave: "leave days", sick: "sick days", unpaid: "unpaid days", pages: "pages", edit: "can edit", admin: "admin", login: "login", password: "password", locked: "locked" };
+const FIELD = { salary: "salary", name: "name", jiraName: "Jira name", scanName: "face-scan name", role: "role", start: "start date", end: "end date", salaryHistory: "salary history", basePct: "base salary %", hoursPerDay: "hours per day", minTasks: "minimum tasks", poolMonths: "months pooled", defaultBonusPct: "default bonus %", holidays: "public holidays", bands: "score → bonus table", gates: "attendance gates", shadowMonths: "shadow months", issueTypes: "issue types", excludeLabel: "skipped label", jiraProjects: "Jira projects", worked: "hours worked", leave: "leave days", sick: "sick days", unpaid: "unpaid days", noShow: "did not show up", pages: "pages", edit: "can edit", admin: "admin", login: "login", password: "password", locked: "locked" };
 function histVal(v, k) {
   if (v == null || v === "") return "—";
   if (typeof v === "boolean") return v ? "yes" : "no";
@@ -1580,6 +1600,8 @@ document.addEventListener("click", async (ev) => {
   else if (a === "jira-cancel") { S.jiraPreview = null; render(); }
   else if (a === "hours-cancel") { S.hoursPreview = null; render(); }
   else if (a === "hours-apply") applyHours();
+  else if (a === "noshow-add") { const inp = el.parentNode.querySelector("[data-noshow]"); if (!inp.value) return toast("Pick the day first."); el.blur(); await setNoShow(el.dataset.id, inp.value, true); }
+  else if (a === "noshow-del") setNoShow(el.dataset.id, el.dataset.date, false);
   else if (a === "incident-del") { if (await write(() => S.db.doc(`months/${S.month}/incidents/${el.dataset.id}`).delete(), "Incident deleted")) {} }
   else if (a === "member-edit") { S.editing = el.dataset.id; render(); window.scrollTo(0, 0); }
   else if (a === "member-cancel") { S.editing = null; render(); }
